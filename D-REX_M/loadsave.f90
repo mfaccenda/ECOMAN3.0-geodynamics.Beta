@@ -62,7 +62,7 @@
    !M3E!!!!!!!!!!!!
 
    INTEGER :: i1,i2,i3,i4,t,yy,loadmode
-   CHARACTER (4) :: dt_str4
+   CHARACTER (5) :: dt_str5
    CHARACTER (500) :: filename,str
    CHARACTER (len=*) :: input_dir
    CHARACTER (len(trim(input_dir))) :: str1  
@@ -96,8 +96,8 @@
    endif
 
    str1=trim(input_dir)
-   write(dt_str4,'(i4.4)') t
-   str='vtp'//dt_str4//'.h5'
+   write(dt_str5,'(i5.5)') t
+   str='vtp'//dt_str5//'.h5'
 
    if (rankMPI .eq. 1 ) then
       write(*,"(a)") '--------------------------------------------------------'
@@ -1060,7 +1060,7 @@
    double precision                              :: wtime0,wtime
    character (500)                               :: filename
    character (len(trim(output_dir)))             :: str1
-   character (4)                                 :: dt_str4
+   character (5)                                 :: dt_str5
    integer                                       :: m,j,m1
    double precision, dimension(:),   allocatable :: mtk,mpgpa
    double precision, dimension(:,:), allocatable :: Xsave
@@ -1262,8 +1262,8 @@
 
    ! Get filename
    str1=trim(output_dir)
-   write(dt_str4,'(i4.4)') t  
-   filename=str1//'Cijkl'//dt_str4//'.h5'
+   write(dt_str5,'(i5.5)') t  
+   filename=str1//'Cijkl'//dt_str5//'.h5'
 
    ! Write infos in hdf5 format
    if (rankMPI .eq. 1 ) then
@@ -1665,7 +1665,7 @@
    CHARACTER (500) :: filename
    CHARACTER (len=*) :: output_dir
    CHARACTER (len(trim(output_dir))) :: str1
-   CHARACTER (4) :: dt_str4
+   CHARACTER (5) :: dt_str5
    INTEGER(HID_T)  :: file_id, group_id ! Handles
    INTEGER     ::   error  ! Error flag
 
@@ -1674,8 +1674,8 @@
 
    str1=trim(output_dir)
 
-   write(dt_str4,'(i4.4)') t  
-   filename=str1//'Cijkl'//dt_str4//'.h5'
+   write(dt_str5,'(i5.5)') t  
+   filename=str1//'Cijkl'//dt_str5//'.h5'
 
 !!! Calculate Anisotropy 
    

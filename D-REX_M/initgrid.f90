@@ -625,13 +625,13 @@
 
    if ( rankMPI .eq. 1 ) then
       write(*,*)
-      write(*,'(a,1f6.2,a,1f6.2,a)') ' Total memory needed for Eulerian grid is ',memnodes*8*sizeMPI/1d9,' GB, of which ',memnodes*8/1d9,' per CPU node'
+      write(*,'(a,1f6.2,a,1f9.2,a)') ' Total memory needed for Eulerian grid is ',memnodes*8*sizeMPI/1d9,' GB, of which ',memnodes*8/1d9,' per CPU node'
   
       write(*,*)
-      write(*,'(a,1f6.2,a,1f6.2,a)') ' Total memory needed for crystal aggregates is ',((memmark-1)*8+1)*sizeMPI/1d9,' GB, of which ',((memmark-1)*8+1)/1d9,' per CPU node'
+      write(*,'(a,1f6.2,a,1f9.2,a)') ' Total memory needed for crystal aggregates is ',((memmark-1)*8+1)*sizeMPI/1d9,' GB, of which ',((memmark-1)*8+1)/1d9,' per CPU node'
       ! Add 5% to account for other variables declared
       write(*,*)
-      write(*,'(a,1f6.2,a,1f6.2,a)') ' Total memory needed is about ',((memnodes+memmark)*8*sizeMPI/1d9)*1.05d0, ' GB, of which ',((memnodes+memmark)*8/1d9)*1.05d0,' per CPU node'
+      write(*,'(a,1f6.2,a,1f9.2,a)') ' Total memory needed is about ',((memnodes+memmark)*8*sizeMPI/1d9)*1.05d0, ' GB, of which ',((memnodes+memmark)*8/1d9)*1.05d0,' per CPU node'
       write(*,*)
    endif
 
