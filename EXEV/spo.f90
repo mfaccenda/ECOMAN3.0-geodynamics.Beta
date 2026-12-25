@@ -653,10 +653,10 @@
       CALL H5Gopen_f(file_id, "/minerals", group_id, error)
 
       !Read mineral density, vs, vp and volume fraction         
-      CALL loadsave_double(0,2,group_id,dum_int,H5T_NATIVE_DOUBLE,Rhodum(:,:),'Rho',0)
-      CALL loadsave_double(0,2,group_id,dum_int,H5T_NATIVE_DOUBLE,Vpdum(:,:),'Vp',0)
-      CALL loadsave_double(0,2,group_id,dum_int,H5T_NATIVE_DOUBLE,Vsdum(:,:),'Vs',0)
-      CALL loadsave_double(0,2,group_id,dum_int,H5T_NATIVE_DOUBLE,Vdum(:,:),'Volume',0)
+      CALL load_database(2,group_id,dum_int,Rhodum(:,:),'Rho')
+      CALL load_database(2,group_id,dum_int,Vpdum(:,:),'Vp')
+      CALL load_database(2,group_id,dum_int,Vsdum(:,:),'Vs')
+      CALL load_database(2,group_id,dum_int,Vdum(:,:),'Volume')
 
       CALL H5Gclose_f(group_id, error)
       CALL H5Fclose_f(file_id, error)
@@ -688,10 +688,10 @@
       CALL H5Gopen_f(file_id, "/minerals", group_id, error)
 
       !Read mineral density, vs, vp and volume fraction         
-      CALL loadsave_double(0,2,group_id,dum_int,H5T_NATIVE_DOUBLE,Rhodum(:,:),'Rho',0)
-      CALL loadsave_double(0,2,group_id,dum_int,H5T_NATIVE_DOUBLE,Vpdum(:,:),'Vp',0)
-      CALL loadsave_double(0,2,group_id,dum_int,H5T_NATIVE_DOUBLE,Vsdum(:,:),'Vs',0)
-      CALL loadsave_double(0,2,group_id,dum_int,H5T_NATIVE_DOUBLE,Vdum(:,:),'Volume',0)
+      CALL load_database(2,group_id,dum_int,Rhodum(:,:),'Rho')
+      CALL load_database(2,group_id,dum_int,Vpdum(:,:),'Vp')
+      CALL load_database(2,group_id,dum_int,Vsdum(:,:),'Vs')
+      CALL load_database(2,group_id,dum_int,Vdum(:,:),'Volume')
 
       CALL H5Gclose_f(group_id, error)
       CALL H5Fclose_f(file_id, error)
@@ -723,10 +723,10 @@
       CALL H5Gopen_f(file_id, "/minerals", group_id, error)
 
       !Read mineral density, vs, vp and volume fraction         
-      CALL loadsave_double(0,2,group_id,dum_int,H5T_NATIVE_DOUBLE,Rhodum(:,:),'Rho',0)
-      CALL loadsave_double(0,2,group_id,dum_int,H5T_NATIVE_DOUBLE,Vpdum(:,:),'Vp',0)
-      CALL loadsave_double(0,2,group_id,dum_int,H5T_NATIVE_DOUBLE,Vsdum(:,:),'Vs',0)
-      CALL loadsave_double(0,2,group_id,dum_int,H5T_NATIVE_DOUBLE,Vdum(:,:),'Volume',0)
+      CALL load_database(2,group_id,dum_int,Rhodum(:,:),'Rho')
+      CALL load_database(2,group_id,dum_int,Vpdum(:,:),'Vp')
+      CALL load_database(2,group_id,dum_int,Vsdum(:,:),'Vs')
+      CALL load_database(2,group_id,dum_int,Vdum(:,:),'Volume')
 
       CALL H5Gclose_f(group_id, error)
       CALL H5Fclose_f(file_id, error)
@@ -758,10 +758,10 @@
       CALL H5Gopen_f(file_id, "/minerals", group_id, error)
 
       !Read mineral density, vs, vp and volume fraction         
-      CALL loadsave_double(0,2,group_id,dum_int,H5T_NATIVE_DOUBLE,Rhodum(:,:),'Rho',0)
-      CALL loadsave_double(0,2,group_id,dum_int,H5T_NATIVE_DOUBLE,Vpdum(:,:),'Vp',0)
-      CALL loadsave_double(0,2,group_id,dum_int,H5T_NATIVE_DOUBLE,Vsdum(:,:),'Vs',0)
-      CALL loadsave_double(0,2,group_id,dum_int,H5T_NATIVE_DOUBLE,Vdum(:,:),'Volume',0)
+      CALL load_database(2,group_id,dum_int,Rhodum(:,:),'Rho')
+      CALL load_database(2,group_id,dum_int,Vpdum(:,:),'Vp')
+      CALL load_database(2,group_id,dum_int,Vsdum(:,:),'Vs')
+      CALL load_database(2,group_id,dum_int,Vdum(:,:),'Volume')
 
       CALL H5Gclose_f(group_id, error)
       CALL H5Fclose_f(file_id, error)
@@ -793,10 +793,10 @@
       CALL H5Gopen_f(file_id, "/minerals", group_id, error)
 
       !Read mineral density, vs, vp and volume fraction         
-      CALL loadsave_double(0,2,group_id,dum_int,H5T_NATIVE_DOUBLE,Rhodum(:,:),'Rho',0)
-      CALL loadsave_double(0,2,group_id,dum_int,H5T_NATIVE_DOUBLE,Vpdum(:,:),'Vp',0)
-      CALL loadsave_double(0,2,group_id,dum_int,H5T_NATIVE_DOUBLE,Vsdum(:,:),'Vs',0)
-      CALL loadsave_double(0,2,group_id,dum_int,H5T_NATIVE_DOUBLE,Vdum(:,:),'Volume',0)
+      CALL load_database(2,group_id,dum_int,Rhodum(:,:),'Rho')
+      CALL load_database(2,group_id,dum_int,Vpdum(:,:),'Vp')
+      CALL load_database(2,group_id,dum_int,Vsdum(:,:),'Vs')
+      CALL load_database(2,group_id,dum_int,Vdum(:,:),'Volume')
 
       CALL H5Gclose_f(group_id, error)
       CALL H5Fclose_f(file_id, error)
@@ -906,9 +906,9 @@
    CALL H5Fopen_f("../DATABASES/MMA-EoS/dunite.h5", H5F_ACC_RDONLY_F, file_id, error)
    CALL H5Gopen_f(file_id, "/rock", group_id, error)
 
-   CALL loadsave_double(0,1,group_id,ptnum,H5T_NATIVE_DOUBLE,Rhodum(1,:),'Rho',0)
-   CALL loadsave_double(0,1,group_id,ptnum,H5T_NATIVE_DOUBLE,Vpdum(1,:),'Vp',0)
-   CALL loadsave_double(0,1,group_id,ptnum,H5T_NATIVE_DOUBLE,Vsdum(1,:),'Vs',0)
+   CALL load_database(1,group_id,ptnum,Rhodum(1,:),'Rho')
+   CALL load_database(1,group_id,ptnum,Vpdum(1,:),'Vp')
+   CALL load_database(1,group_id,ptnum,Vsdum(1,:),'Vs')
 
    CALL H5Gclose_f(group_id, error)
    CALL H5Fclose_f(file_id, error)
@@ -920,9 +920,9 @@
    CALL H5Fopen_f("../DATABASES/MMA-EoS/hartzburgite.h5", H5F_ACC_RDONLY_F, file_id, error)
    CALL H5Gopen_f(file_id, "/rock", group_id, error)
 
-   CALL loadsave_double(0,1,group_id,ptnum,H5T_NATIVE_DOUBLE,Rhodum(2,:),'Rho',0)
-   CALL loadsave_double(0,1,group_id,ptnum,H5T_NATIVE_DOUBLE,Vpdum(2,:),'Vp',0)
-   CALL loadsave_double(0,1,group_id,ptnum,H5T_NATIVE_DOUBLE,Vsdum(2,:),'Vs',0)
+   CALL load_database(1,group_id,ptnum,Rhodum(2,:),'Rho')
+   CALL load_database(1,group_id,ptnum,Vpdum(2,:),'Vp')
+   CALL load_database(1,group_id,ptnum,Vsdum(2,:),'Vs')
 
    CALL H5Gclose_f(group_id, error)
    CALL H5Fclose_f(file_id, error)
@@ -934,9 +934,9 @@
    CALL H5Fopen_f("../DATABASES/MMA-EoS/pyrolite.h5", H5F_ACC_RDONLY_F, file_id, error)
    CALL H5Gopen_f(file_id, "/rock", group_id, error)
 
-   CALL loadsave_double(0,1,group_id,ptnum,H5T_NATIVE_DOUBLE,Rhodum(3,:),'Rho',0)
-   CALL loadsave_double(0,1,group_id,ptnum,H5T_NATIVE_DOUBLE,Vpdum(3,:),'Vp',0)
-   CALL loadsave_double(0,1,group_id,ptnum,H5T_NATIVE_DOUBLE,Vsdum(3,:),'Vs',0)
+   CALL load_database(1,group_id,ptnum,Rhodum(3,:),'Rho')
+   CALL load_database(1,group_id,ptnum,Vpdum(3,:),'Vp')
+   CALL load_database(1,group_id,ptnum,Vsdum(3,:),'Vs')
 
    CALL H5Gclose_f(group_id, error)
    CALL H5Fclose_f(file_id, error)
@@ -948,9 +948,9 @@
    CALL H5Fopen_f("../DATABASES/MMA-EoS/morb.h5", H5F_ACC_RDONLY_F, file_id, error)
    CALL H5Gopen_f(file_id, "/rock", group_id, error)
 
-   CALL loadsave_double(0,1,group_id,ptnum,H5T_NATIVE_DOUBLE,Rhodum(4,:),'Rho',0)
-   CALL loadsave_double(0,1,group_id,ptnum,H5T_NATIVE_DOUBLE,Vpdum(4,:),'Vp',0)
-   CALL loadsave_double(0,1,group_id,ptnum,H5T_NATIVE_DOUBLE,Vsdum(4,:),'Vs',0)
+   CALL load_database(1,group_id,ptnum,Rhodum(4,:),'Rho')
+   CALL load_database(1,group_id,ptnum,Vpdum(4,:),'Vp')
+   CALL load_database(1,group_id,ptnum,Vsdum(4,:),'Vs')
 
    CALL H5Gclose_f(group_id, error)
    CALL H5Fclose_f(file_id, error)
@@ -962,9 +962,9 @@
    CALL H5Fopen_f("../DATABASES/MMA-EoS/pyroxenite.h5", H5F_ACC_RDONLY_F, file_id, error)
    CALL H5Gopen_f(file_id, "/rock", group_id, error)
 
-   CALL loadsave_double(0,1,group_id,ptnum,H5T_NATIVE_DOUBLE,Rhodum(5,:),'Rho',0)
-   CALL loadsave_double(0,1,group_id,ptnum,H5T_NATIVE_DOUBLE,Vpdum(5,:),'Vp',0)
-   CALL loadsave_double(0,1,group_id,ptnum,H5T_NATIVE_DOUBLE,Vsdum(5,:),'Vs',0)
+   CALL load_database(1,group_id,ptnum,Rhodum(5,:),'Rho')
+   CALL load_database(1,group_id,ptnum,Vpdum(5,:),'Vp')
+   CALL load_database(1,group_id,ptnum,Vsdum(5,:),'Vs')
 
    CALL H5Gclose_f(group_id, error)
    CALL H5Fclose_f(file_id, error)

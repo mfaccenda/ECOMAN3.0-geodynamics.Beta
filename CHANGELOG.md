@@ -42,6 +42,11 @@ Corrections (2026-12-25) in `D_REX_M`:
    - `eulerian2D.f90`, `eulerian3D.f90`: sign of the intermediate Runge-Kutta positions of aggregates that cross the upper periodic boundary
    - `strainLPO.f90`: cycles with 1 to 1.5% strain are now divided in two strain steps. Before, the strain above 1% was lost
 
+SPO models (`EXEV/spo.f90`, used by `D_REX_S` and `VIZTOMO`):
+   - reading `meltfilename` from `spo_input.dat` overwrote other variables in memory. `D_REX_S` could crash with "already allocated variable"
+   - `VIZTOMO` no longer reads `meltmark`, nor frees `X1`, `X2`, `X3`, when they are not allocated: the layered model always stopped there
+   - the rock databases are now read by `load_database` (`shared_funct/readfunct.f90`), which stops the run if they cannot be read, for example if the HDF5 library has no gzip support
+
 File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangian`, `3Dfse`, `azianis` and `psitomo` files has 5 digits in all programs (before, `D_REX_M` used 5 digits, `VIZTOMO`, `VIZVISC` and the cookbooks used 4). `cookbooks/rename_vtp_files.sh` renames existing `vtp` files
 
 - `D_REX_S`, `D_REX_M`:

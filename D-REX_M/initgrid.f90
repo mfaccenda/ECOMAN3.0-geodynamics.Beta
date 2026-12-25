@@ -585,9 +585,9 @@
 
       CALL H5Gopen_f(file_id, "/rock", group_id, error)
 
-      CALL loadsave_double(0,1,group_id,ptnum,H5T_NATIVE_DOUBLE,Rhodum,'Rho',0)
-      CALL loadsave_double(0,1,group_id,ptnum,H5T_NATIVE_DOUBLE,Vpdum,'Vp',0)
-      CALL loadsave_double(0,1,group_id,ptnum,H5T_NATIVE_DOUBLE,Vsdum,'Vs',0)
+      CALL load_database(1,group_id,ptnum,Rhodum,'Rho')
+      CALL load_database(1,group_id,ptnum,Vpdum,'Vp')
+      CALL load_database(1,group_id,ptnum,Vsdum,'Vs')
 
       CALL H5Gclose_f(group_id, error)
       CALL H5Fclose_f(file_id, error)

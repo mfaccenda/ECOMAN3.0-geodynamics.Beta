@@ -49,7 +49,7 @@
    IMPLICIT NONE
 
    INTEGER :: i,ier,unitt
-   CHARACTER(500) :: str
+   CHARACTER(len=*) :: str
 
 10 READ(unitt,"(a)",advance='yes',IOSTAT=ier) str
    i=index(str,'#')
@@ -187,6 +187,51 @@
    RETURN
 
    END SUBROUTINE loadsave_double
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Load dataset of a rock properties database, stop if it cannot be read  !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE load_database(rank,loc_id,dims,buf1,path)
+
+   USE hdf5
+
+   IMPLICIT NONE
+
+   CHARACTER(LEN=*), INTENT(IN) :: path
+   INTEGER     ::   rank,dims(rank)
+   INTEGER(HID_T)  :: loc_id, dataset_id !Handles
+   INTEGER(HSIZE_T), DIMENSION(1:rank) :: dims1
+   INTEGER     ::   error,error1  ! Error flags
+   LOGICAL     ::   gzip
+   DOUBLE PRECISION, DIMENSION(*) :: buf1
+
+   dims1=dims
+   gzip = .TRUE.
+   CALL H5Dopen_f(loc_id, path, dataset_id, error)
+   IF(error == 0) THEN
+      CALL H5Dread_f(dataset_id, H5T_NATIVE_DOUBLE, buf1, dims1, error)
+      !The dataset exists but cannot be read: is gzip missing in the HDF5 library?
+      IF(error /= 0) CALL H5Zfilter_avail_f(H5Z_FILTER_DEFLATE_F,gzip,error1)
+      CALL H5Dclose_f(dataset_id,error1)
+   END IF
+
+   IF(error /= 0) THEN
+      write(*,*)
+      write(*,"(a,a,a)") ' ERROR: cannot read dataset ',path,' of the database in DATABASES/MMA-EoS/'
+      IF(.NOT. gzip) THEN
+         write(*,"(a)") ' The databases are compressed with gzip, but this HDF5 library was built without it.'
+         write(*,"(a)") ' Use an HDF5 library with zlib: "h5pfc -showconfig" must list deflate(zlib) in the I/O filters'
+      ELSE
+         write(*,"(a)") ' Check that the database files exist and are complete'
+      END IF
+      write(*,*)
+      STOP 1
+   END IF
+
+   RETURN
+
+   END SUBROUTINE load_database
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! Load/Save dataset, format integer                                      !!!

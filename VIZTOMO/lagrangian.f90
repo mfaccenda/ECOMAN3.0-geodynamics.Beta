@@ -80,6 +80,7 @@
    DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: phix0,phiy0,phiz0,phiz1
    ! spherical to cartesian coordinates arrays
    
+   LOGICAL :: rundem
    DOUBLE PRECISION, DIMENSION(6,6) :: Cstilwe
    DOUBLE PRECISION, DIMENSION(1000,6,6) :: Cdem
 
@@ -223,7 +224,7 @@ IF(spomod > 0) THEN
 
    !$omp parallel & 
    !$omp shared(idx,Sav,meltmark,Rotm,rho,mx1,mx2,mx3,mYY,Ui,Ux,Dij,e,l,epsnot) &
-   !$omp private(i,j,m,tid,i1,i2,i3,ti,dm,Vmaxm,phi1,theta,phi2,acs,pphi1,ttheta,pphi2,acs1,Rotm1,evects,evals,c2,lrot,w3,a0,Cdem) &    
+   !$omp private(i,j,m,tid,i1,i2,i3,ti,dm,Vmaxm,phi1,theta,phi2,acs,pphi1,ttheta,pphi2,acs1,Rotm1,evects,evals,c2,lrot,w3,a0,Cdem,rundem) &    
    !$omp firstprivate(ln_fse_num,spomod,ptmod,meltspomod,spograinmod,sporockmod,dimensions,Vstp,Cstilwe,phi_spo,ro_back,ro_incl)
    !$omp do schedule(guided,8)
    DO m = 1,ln_fse_num
@@ -263,7 +264,11 @@ IF(spomod > 0) THEN
       END IF
 
       !DEM (Mainprice, 1997, EPSL)
-      IF(spomod == 2 .OR. (spomod == 3 .AND. (meltspomod == 0 .OR. (meltspomod > 0 .AND. meltmark(i) > Vstp)))) THEN
+      rundem = (spomod == 2 .OR. (spomod == 3 .AND. meltspomod == 0))
+      !meltmark is allocated only when meltspomod > 0
+      IF(spomod == 3 .AND. meltspomod > 0) rundem = (meltmark(i) > Vstp)
+
+      IF(rundem) THEN
 
          tid = OMP_GET_THREAD_NUM() + 1
 
@@ -442,7 +447,9 @@ IF(spomod > 0) THEN
    nx(2)=marknum
    CALL loadsave_double(0,2,group_id,nx(1:2),H5T_NATIVE_DOUBLE,X1save,'Sav',1)
 
-   DEALLOCATE(X1save,X1,X2,X3)
+   DEALLOCATE(X1save)
+   !The Eulerian grid is loaded only when spomod > 1
+   IF(ALLOCATED(X1)) DEALLOCATE(X1,X2,X3)
 
    CALL H5Gclose_f(group_id, error)
    !Terminate access to the file.

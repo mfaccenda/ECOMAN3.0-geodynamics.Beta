@@ -118,7 +118,7 @@
 !!! SPO parameters
 
    INTEGER :: texmod,spomod,ptmod,eosmod,meltspomod,spograinmod,sporockmod,numminermax,numminer(5),rocknum=5,marknum,fsemod=0
-   CHARACTER :: meltfilename              
+   CHARACTER(500) :: meltfilename
    DOUBLE PRECISION :: volfractrock(5),ro_back,ro_incl,phi_spo
    DOUBLE PRECISION :: x10size,x20size,X1n(1),X2n(1)
    INTEGER :: thetanum,phinum
