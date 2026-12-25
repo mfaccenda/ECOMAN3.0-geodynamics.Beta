@@ -828,7 +828,7 @@
 
    DO j = 1 , tnum ; DO i = 1 , pnum
 
-      N = 0d0 ; Lh = 0d0 ; R = 0d0 ; S = 0d0 ; T = 0d0
+      N = 0d0 ; Lh = 0d0 ; R = 0d0 ; S = 0d0 ; T = 0d0 ; RRhom = 0d0
 
       DO rt = 1, rocknum
 
@@ -844,8 +844,8 @@
             vsmin = vsminer(rt,j,i,k) 
             !Mineral Vp
             vpmin = vpminer(rt,j,i,k)
-            !Shear modulus
-            mu = rhomin*vsmin**2d0 
+            !Shear modulus (GPa)
+            mu = rhomin*vsmin**2d0*1d-3
             !Vs^2/Vp^2
             theta = (vsmin/vpmin)**2d0
             !Love parameters
@@ -984,8 +984,8 @@
 
          gi = j + (i-1)*tnum
          rhorock(rt,j,i) = Rhodum(rt,gi)
-         vsrock(rt,j,i)  = Vpdum(rt,gi) 
-         vprock(rt,j,i)  = Vsdum(rt,gi)
+         vsrock(rt,j,i)  = Vsdum(rt,gi)
+         vprock(rt,j,i)  = Vpdum(rt,gi)
 
          IF(volfractrock(rt) > 0d0) THEN
             !Mineral density
@@ -994,8 +994,8 @@
             vsmin = vsrock(rt,j,i)
             !Mineral Vp
             vpmin = vprock(rt,j,i)
-            !Shear modulus
-            mu = rhomin*vsmin**2d0
+            !Shear modulus (GPa)
+            mu = rhomin*vsmin**2d0*1d-3
             !Vs^2/Vp^2
             theta = (vsmin/vpmin)**2d0
             !Love parameters

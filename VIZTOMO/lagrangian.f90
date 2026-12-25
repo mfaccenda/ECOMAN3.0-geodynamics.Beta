@@ -408,7 +408,7 @@ IF(spomod > 0) THEN
    !Rocktype
    CALL loadsave_double(0,1,group_id,marknum,H5T_NATIVE_DOUBLE,mx1,'mx1',1)
    CALL loadsave_double(0,1,group_id,marknum,H5T_NATIVE_DOUBLE,mx2,'mx2',1)
-   CALL loadsave_double(0,1,group_id,marknum,H5T_NATIVE_DOUBLE,mx2,'mx3',1)
+   CALL loadsave_double(0,1,group_id,marknum,H5T_NATIVE_DOUBLE,mx3,'mx3',1)
    if(yinyang == 2) CALL loadsave_double(0,1,group_id,marknum,H5T_NATIVE_INTEGER,mYY,'mYY',1)
    CALL loadsave_double(0,1,group_id,marknum,H5T_NATIVE_DOUBLE,rho,'rho',1)
 

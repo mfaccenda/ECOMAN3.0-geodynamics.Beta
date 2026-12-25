@@ -46,6 +46,10 @@ SPO models (`EXEV/spo.f90`, used by `D_REX_S` and `VIZTOMO`):
    - reading `meltfilename` from `spo_input.dat` overwrote other variables in memory. `D_REX_S` could crash with "already allocated variable"
    - `VIZTOMO` no longer reads `meltmark`, nor frees `X1`, `X2`, `X3`, when they are not allocated: the layered model always stopped there
    - the rock databases are now read by `load_database` (`shared_funct/readfunct.f90`), which stops the run if they cannot be read, for example if the HDF5 library has no gzip support
+   - STILWE with moduli from the databases: the elastic tensor is in GPa (it was in MPa)
+   - STILWE at grain scale: the density is no longer summed over the whole P-T grid
+   - STILWE at rock scale: Vp and Vs were exchanged
+   - `VIZTOMO`: `mx3` in `SPO/Cijkl*.h5` was a copy of `mx2`
 
 File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangian`, `3Dfse`, `azianis` and `psitomo` files has 5 digits in all programs (before, `D_REX_M` used 5 digits, `VIZTOMO`, `VIZVISC` and the cookbooks used 4). `cookbooks/rename_vtp_files.sh` renames existing `vtp` files
 
