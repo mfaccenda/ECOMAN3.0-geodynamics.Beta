@@ -75,7 +75,7 @@
   3.5d0 # stressexp(1)
     5d0 # Mob(1)
   0.3d0 # chi(1)
-    3d0 # lambda(1)
+  2.6d0 # lambda(1) (recommended: 5 with D-Rex, 2.6 with ODFTEX)
  1.00d0 # fractdislrock(1) : fraction of def. accommodated by anis. phases
   1.0d0 # tau(1,1) [100](010) Olivine
   2.0d0 # tau(1,2) [100](001) Olivine

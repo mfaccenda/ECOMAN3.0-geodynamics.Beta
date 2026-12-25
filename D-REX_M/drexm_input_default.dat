@@ -73,9 +73,9 @@
  5961d3 # minx2(1) : Min vertical distribution
  6371d3 # maxx2(1) : Max vertical distribution
   3.5d0 # stressexp(1)
-   10d0 # Mob(1)
+    5d0 # Mob(1) (recommended: 10 with D-Rex; with ODFTEX: maximum ln(a1/a2) or ln(a2/a3) of the finite strain, 5)
   0.3d0 # chi(1)
-    5d0 # lambda(1)
+  2.6d0 # lambda(1) (recommended: 5 with D-Rex, 2.6 with ODFTEX)
  1.00d0 # fractdislrock(1) : fraction of def. accommodated by anis. phases
     1d0 # tau(1,1) [100](010) Olivine
     2d0 # tau(1,2) [100](001) Olivine

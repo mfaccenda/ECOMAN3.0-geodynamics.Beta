@@ -25,9 +25,9 @@ ss_lam5_M10_Atype_
  
    7d1 # Xol(1) : fraction of olivine (%)
  3.5d0 # stressexp(1)
-  10d0 # Mob(1)
+  10d0 # Mob(1) (with ODFTEX: maximum ln(a1/a2) or ln(a2/a3) of the finite strain, recommended 5)
  0.3d0 # chi(1)
- 5.0d0 # lambda(1)
+ 5.0d0 # lambda(1) (recommended: 5 with D-Rex, 2.6 with ODFTEX)
 1.00d0 # fractdislrock(1) : fraction of def. accommodated by anis. phases
  1.0d0 # tau(1,1) [100](010) Olivine
  2.0d0 # tau(1,2) [100](001) Olivine

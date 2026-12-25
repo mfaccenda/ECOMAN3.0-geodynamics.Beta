@@ -79,6 +79,7 @@ ODFTEX (`odfdrx.f90`, rewritten) in `D_REX_S` and `D_REX_M`:
    - olivine and enstatite have the same texture: their elastic tensors are averaged together
    - `odf` in the output files of `D_REX_S` contains the volume fractions of the crystals, with sum 1, also for ODFTEX. Before, it was the orientation density at the crystal, which `viz/read_Cij_LPO.m` used as a volume fraction
    - `viz/read_Cij_LPO.m`: the pole figures of enstatite use the volume fractions of enstatite (they used those of olivine, because of a misspelled name)
+   - input files: `lambda(1)` = 2.6 and `Mob(1)` = 5 in the files with texmod = 1, as in Ribe et al. (2026) (before: 5 and 10 in `drexm_input_default.dat`, 3 and 5 in the 2D convection cookbook). The tests of the article (simple shear and uniaxial compression) repeated with the new initial orientations give the best fit for `lambda` between 2.3 and 2.9
 
 File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangian`, `3Dfse`, `azianis` and `psitomo` files has 5 digits in all programs (before, `D_REX_M` used 5 digits, `VIZTOMO`, `VIZVISC` and the cookbooks used 4). `cookbooks/rename_vtp_files.sh` renames existing `vtp` files
 
