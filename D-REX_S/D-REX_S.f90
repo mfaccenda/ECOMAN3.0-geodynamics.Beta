@@ -516,10 +516,8 @@
    IMPLICIT NONE
 
    INTEGER :: gi,j,i1,i3,i,j1,j2,j3,nrot,k ! loop counters
-   INTEGER :: iph,ith,ips
 
-   DOUBLE PRECISION :: dph,dcosth,dps,ph,costh,ps,th
-   ! matrix of random numbers used to generate initial random LPO
+   DOUBLE PRECISION :: dph,dcosth,dps,costh
 
    DOUBLE PRECISION :: phi1,theta,phi2
    ! eulerian angles
@@ -623,50 +621,24 @@
    CALL elastic_database(S0,dS0dp,dS0dp2,dS0dt,dS0dpt,dS0dp5,dS0dt5)
 
    
-   ALLOCATE(acs0(size,3,3))
-
    nbox = size3
-   dph = pi/REAL(nbox)
-   dcosth = 2.0d0/REAL(nbox)
-   dps = pi/REAL(nbox)
-
-   !CALL rotmatrixZXZ(0d0,pi/2d0,0d0,acsrot)
-
-   !  Grid points at centers of boxes
-   DO iph = 1, nbox
-      ph = (iph - 0.5)*dph
-   DO ith = 1, nbox
-      costh = -1.0 + (ith - 0.5)*dcosth
-      th = dacos(costh)
-   DO ips = 1, nbox
-      ps = (ips - 0.5)*dps
-
-      i = ips + (ith-1)*nbox + (iph-1)*nbox*nbox
-
-!!! Direction cosine matrix
-!!! acs(k,j) = cosine of the angle between the kth crystallographic axes and the
-!jth external axes 
-
-      CALL EULER_TO_DIRCOS(ph,th,ps,acs0(i,:,:))  ! direction cosines g_(ij) of crystal axes
-
-   ENDDO; ENDDO; ENDDO
-
-   !If only 1 crystal, aling crystallographic axes with external reference frame
-   IF(size == 1) THEN
-      acs0 = 0d0
-      acs0(1,1,1) = 1d0
-      acs0(1,2,2) = 1d0
-      acs0(1,3,3) = 1d0
-   END IF
 
    IF(texmod == 0) THEN
 
-!!! Same grain size and initial orientations acs0, constants of the slip systems
+!!! D-Rex: same grain size, initial orientations acs0 (shared_funct/initorient.f90), constants of the slip systems
+
+   ALLOCATE(acs0(size,3,3))
+   CALL init_orientations(drexlpoinitmod,size3,size,acs0)
 
    CALL fab_init(1,size,acs0)
    CALL fab_setup(size,tau,stressexp,lambda,Mob,chi,Xol)
 
    ELSE
+
+!!! ODFTEX: regular grid of Euler angles
+
+   write(*,"(a)") ' Initial orientations: regular grid of Euler angles'
+   write(*,*)
 
    ALLOCATE(pham(nbox,nbox,nbox,1),pha0(nbox,nbox,nbox))
    ALLOCATE(tham(nbox,nbox,nbox,1),tha0(nbox,nbox,nbox))

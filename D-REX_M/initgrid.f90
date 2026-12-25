@@ -60,11 +60,10 @@
    IMPLICIT NONE
 
    INTEGER :: i1,i2,i3,i,j,k,gi,j1,j2,j3,m,ptmod0,ptnum,yy,marknum00,t,tdmax,db ! loop counters
-   INTEGER :: iph,ith,ips
 
    ! eulerian angles
    DOUBLE PRECISION :: phi1,theta,phi2,memnodes,memmark,dummy,lr,cr
-   DOUBLE PRECISION :: dph,dcosth,dps,ph,costh,ps,th
+   DOUBLE PRECISION :: dph,dcosth,dps,costh
 
    ! matrixes of initial random eulerian angles
    DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: Rhodum,Vpdum,Vsdum
@@ -464,42 +463,18 @@
 
    CALL elastic_database(S0,dS0dp,dS0dp2,dS0dt,dS0dpt,dS0dp5,dS0dt5)
 
-!!! initialization of orientations - uniformally random distribution
-!!! Rmq cos(theta) used to sample the metric Eulerian space
-
-!!! allocation of the dimensions of the arrays
-
-   ALLOCATE(acs0(size,3,3))
-
    nbox = size3
-   dph = pi/REAL(nbox)
-   dcosth = 2.0d0/REAL(nbox)
-   dps = pi/REAL(nbox)
 
-   !  Grid points at centers of boxes
-   DO iph = 1, nbox
-      ph = (iph - 0.5)*dph
-   DO ith = 1, nbox
-      costh = -1.0 + (ith - 0.5)*dcosth
-      th = dacos(costh)
-   DO ips = 1, nbox
-      ps = (ips - 0.5)*dps
-
-      i = ips + (ith-1)*nbox + (iph-1)*nbox*nbox
-
-!!! Direction cosine matrix
-!!! acs(k,j) = cosine of the angle between the kth crystallographic axes and the
-!jth external axes 
-
-      CALL EULER_TO_DIRCOS(ph,th,ps,acs0(i,:,:))  ! direction cosines g_(ij) of crystal axes
-
-   ENDDO; ENDDO; ENDDO
-   
 !!! D-REX
    IF(texmod == 0) THEN
 
-!!! Same grain size and initial orientations acs0. Memory for the fabric of an aggregate is allocated when it is
-!!! modified for the first time (see fabstore in fabric.f90): the value printed below is the maximum
+!!! Same grain size and initial orientations acs0 (shared_funct/initorient.f90), equal in all MPI processes.
+!!! Memory for the fabric of an aggregate is allocated when it is modified for the first time (see fabstore in
+!!! fabric.f90): the value printed below is the maximum
+
+   ALLOCATE(acs0(size,3,3))
+   if ( rankMPI .eq. 1 ) CALL init_orientations(drexlpoinitmod,size3,size,acs0)
+   CALL MPI_BCAST(acs0,9*size,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,errMPI)
 
    CALL fab_init(marknum,size,acs0)
    CALL fab_setup(size,tau,stressexp,lambda,Mob,chi,Xol)
@@ -508,7 +483,12 @@
 
    ELSE
 
-!!! Define SBFTEX parameters and grid
+!!! Define ODFTEX parameters and regular grid of Euler angles
+
+   if ( rankMPI .eq. 1 ) then
+      write(*,"(a)") ' Initial orientations: regular grid of Euler angles'
+      write(*,*)
+   endif
 
    nbox = size3
    nboxnum = size3**3.0d0

@@ -109,7 +109,8 @@ ss_lam5_M10_Atype_
  
 # E) SET OPERATING MODES FOR THE OUTPUT
  
-     0 # texmod ( 0 = compute LPO with D-REX; 1 = compute LPO for upper mantel only with ODFTEX)
+     0 # texmod ( 0 = compute LPO with D-Rex; 1 = compute LPO for upper mantle only with ODFTEX)
+     1 # drexlpoinitmod ( 1 = evenly spaced set; 2 = original D-Rex start)
      0 # ptmod ( 0 = room P-T; 1 = scale single crystal elastic tensor by P-T conditions defined below)
      3 # eosmod (1 = Dunite; 2 = Hartzburgite; 3 = Pyrolite; 4 = Basalt ; 5 = Pyroxenite)
   8.00 # pressure (GPa)

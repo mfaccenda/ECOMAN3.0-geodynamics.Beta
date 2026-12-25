@@ -56,7 +56,7 @@
    DOUBLE PRECISION :: dt,timesum,dt0,timesum0,timemax,pi,deg2rad,strainmax
    CHARACTER (3) :: dt_to_str
    ! Operating modes
-   INTEGER :: texmod,fsemod,ptmod,fractdislmod,fabrictransformmod,uppermantlemod,eosmod,fossilfabric
+   INTEGER :: texmod,drexlpoinitmod,fsemod,ptmod,fractdislmod,fabrictransformmod,uppermantlemod,eosmod,fossilfabric
    ! ODFTEX parameters and variables
    INTEGER :: nbox3,nbox,nboxnum
 

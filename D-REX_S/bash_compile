@@ -19,6 +19,7 @@ h5pfc $FFLAGS -o drexs \
         ../DATABASES/elastic_database.f90  \
 	../shared_funct/readfunct.f90 \
 	../shared_funct/rotmat.f90 \
+	../shared_funct/initorient.f90 \
 	../shared_funct/inverse.f90 \
 	../shared_funct/dsyevc3.f \
         ../shared_funct/dsyevh3.f \

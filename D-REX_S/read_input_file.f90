@@ -290,6 +290,14 @@
    write(*,"(a)"),'SET OPERATING MODES FOR THE OUTPUT'       
    write(*,*)
    call read_par_int(15,texmod)         ; write(*,"(a,i9)"),    ' texmod:      ',texmod
+   call read_par_char(15,str)           ; read(str,*) drexlpoinitmod
+   !The name is checked too, because this line is missing in the input files of previous versions
+   IF(INDEX(str,'drexlpoinitmod') == 0 .OR. drexlpoinitmod < 1 .OR. drexlpoinitmod > 2) THEN
+      write(*,"(a)") ' Missing or wrong drexlpoinitmod. The line after texmod must be, for example:'
+      write(*,"(a)") '     1 # drexlpoinitmod ( 1 = evenly spaced set; 2 = original D-Rex start)'
+      stop
+   END IF
+   write(*,"(a,i6)"),    ' drexlpoinitmod: ',drexlpoinitmod
    call read_par_int(15,ptmod)          ; write(*,"(a,i9)"),    ' ptmod:       ',ptmod
    call read_par_int(15,eosmod)         ; write(*,"(a,i9)"),    ' eosmod:      ',eosmod
    call read_par_double(15,mpgpa0)      ; write(*,"(a,f9.2)")  ,' pressure:    ',mpgpa0  

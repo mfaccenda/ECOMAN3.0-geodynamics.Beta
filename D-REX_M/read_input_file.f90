@@ -54,8 +54,7 @@
 
    INTEGER :: i
    CHARACTER (len=500) :: input_dir,output_dir
-   CHARACTER(200) :: arg,inputfilename
-!  CHARACTER(200) :: str ! unused
+   CHARACTER(200) :: arg,inputfilename,str
 
    !M3E!!!!!!!!!!!!!!!!!!!!!
    integer :: errMPI,rankMPI
@@ -523,6 +522,18 @@
       write(*,*)
    endif
    call read_par_int(15,texmod)
+   call read_par_char(15,str)
+   read(str,*) drexlpoinitmod
+   !The name is checked too, because this line is missing in the input files of previous versions
+   IF(INDEX(str,'drexlpoinitmod') == 0 .OR. drexlpoinitmod < 1 .OR. drexlpoinitmod > 2) THEN
+      if (rankMPI .eq. 1 ) then
+         write(*,"(a)") ' Missing or wrong drexlpoinitmod. The line after texmod must be, for example:'
+         write(*,"(a)") '      1 # drexlpoinitmod ( 1 = evenly spaced set; 2 = original D-Rex start)'
+         flush(6)
+      endif
+      call MPI_BARRIER(MPI_COMM_WORLD,errMPI) ! wait until the message is written
+      stop
+   END IF
    call read_par_int(15,fsemod)
    call read_par_int(15,uppermantlemod)
    IF(texmod > 0) THEN
@@ -531,6 +542,7 @@
 
    if (rankMPI .eq. 1 ) then
       write(*,"(a,i5)") ' texmod:             ',texmod
+      write(*,"(a,i5)") ' drexlpoinitmod:     ',drexlpoinitmod
       write(*,"(a,i5)") ' fsemod:             ',fsemod
       write(*,"(a,i5)") ' uppermantlemod:     ',uppermantlemod
    endif

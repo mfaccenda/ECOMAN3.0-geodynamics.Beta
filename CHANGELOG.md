@@ -34,7 +34,7 @@ Release of [`ECOMAN2.0-geodynamics`](https://github.com/mfaccenda/ECOMAN2.0-geod
 
 ## Optimised version of ECOMAN3.0-geodynamics.Beta - 2026-12-24
 
-Same physics, input and output files. Before the corrections listed below, the elastic tensors differ from those of the Beta version by < 2e-4 (relative).
+Same physics and output files. The input files of `D_REX_S` and `D_REX_M` have one new line, `drexlpoinitmod`. Before the corrections and the new initial orientations listed below, the elastic tensors differ from those of the Beta version by < 2e-4 (relative).
 
 Corrections (2026-12-25) in `D_REX_M`:
    - `tensor_calc.f90`: the Reuss average of aggregates with an isotropic minor phase (garnet, MgO) uses the compliance of that phase, not its stiffness. Changes rocktypes 2, 4 and 5 when Xol < 100% and fractvoigt < 100%
@@ -64,6 +64,14 @@ Compilation: all programs compile with the Intel and GNU compilers, on Intel and
 `VIZVISC`: the viscosity contrasts of the DEM database are read with the name used by `DEMviscous` (`etacontr`). Before, they were not read and the largest contrast of the database was used, whatever the value of `etac`
 
 `VIZVISC`: the DEM database is searched along the axes used by `DEMviscous`, log10(a1/a3) and log10(a2/a3). Before, the first axis was taken as log10(a1/a2) and the search ended where the database is empty: most aggregates had a zero tensor and were excluded from the Eulerian grid
+
+Initial crystal orientations (`shared_funct/initorient.f90`, new) in `D_REX_S` and `D_REX_M`:
+   - ODFTEX (texmod = 1): regular grid of Euler angles, as before. The results do not change
+   - D-Rex (texmod = 0): selected with the new input variable `drexlpoinitmod`. The regular grid of Euler angles, used before, gave weaker fabrics: in simple shear to a shear strain of 10, with 2197 crystals and Mob = 125, the maximum S-wave anisotropy was 7.0% instead of 9.1%
+      - `drexlpoinitmod` = 1: super-Fibonacci set, evenly spaced taking into account the orthorhombic symmetry of the crystals
+      - `drexlpoinitmod` = 2: original D-Rex start, with one crystal at a random position in each cell of the regular grid. The seed is that of the original code, but the random numbers depend on the compiler
+   - the input files need the new line `drexlpoinitmod` after `texmod`, also with texmod = 1. All the input files of the repository are updated
+   - results with texmod = 0 differ from those of the previous versions. The `fossilfabric.h5` file should be computed again with `D_REX_S`, and each time `drexlpoinitmod` is changed
 
 File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangian`, `3Dfse`, `azianis` and `psitomo` files has 5 digits in all programs (before, `D_REX_M` used 5 digits, `VIZTOMO`, `VIZVISC` and the cookbooks used 4). `cookbooks/rename_vtp_files.sh` renames existing `vtp` files
 

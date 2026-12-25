@@ -173,7 +173,8 @@
 
 # E) SET OPERATING MODES
  
-      0 # texmod ( 0 = compute LPO with D-REX; 1 = compute LPO for upper mantel only with SBFTEX)
+      0 # texmod ( 0 = compute LPO with D-Rex; 1 = compute LPO for upper mantle only with ODFTEX)
+      1 # drexlpoinitmod ( 1 = evenly spaced set; 2 = original D-Rex start)
       0 # fsemod ( 0 = compute FSE + LPO ; 1 = compute only FSE)
       0 # uppermantlemod ( 0 = LPO for the whole mantle ; 1 = LPO only for the upper mantle)
       0 # fractdislmod ( 0 = 100% disl. creep; 1 = combined diff./disl. creep)
