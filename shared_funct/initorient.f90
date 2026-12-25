@@ -4,9 +4,9 @@
  !! ---------------------------------------------------------------------------
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! Initial crystal orientations for the D-Rex texture mode (texmod = 0).  !!!
-!!! ODFTEX (texmod = 1) needs instead its regular grid of Euler angles,    !!!
-!!! pha0, tha0, psa0                                                       !!!
+!!! Initial crystal orientations. ODFTEX (texmod = 1) always uses the      !!!
+!!! evenly spaced set. For D-Rex (texmod = 0) they are selected with        !!!
+!!! drexlpoinitmod                                                         !!!
 !!!                                                                        !!!
 !!! drexlpoinitmod = 1: evenly spaced set, see orient_even                 !!!
 !!! drexlpoinitmod = 2: original D-Rex start, see orient_drex              !!!
@@ -156,7 +156,6 @@
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! Original D-Rex start (Kaminski et al., 2004, GJI): one crystal at a    !!!
 !!! random position in each cell of the regular grid of Euler angles.      !!!
-!!! ODFTEX uses the centres of the same cells.                             !!!
 !!!                                                                        !!!
 !!! The seed is always 0, as in the original code, but the random numbers, !!!
 !!! and thus the orientations, depend on the compiler                      !!!

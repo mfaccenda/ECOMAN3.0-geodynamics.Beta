@@ -9,10 +9,10 @@ h5pfc $FFLAGS -o drexs \
         ../D-REX_M/fabric_kind_dp.f90   \
         ../D-REX_M/fabric.f90           \
         module.f90                      \
+        ../D-REX_M/odfdrx.f90           \
 	D-REX_S.f90 			\
         read_input_file.f90   		\
         ../D-REX_M/strainLPO.f90 	\
-        ../D-REX_M/odfdrx.f90           \
 	../D-REX_M/tensor_calc.f90      \
 	../EXEV/spo.f90	     \
         ../VIZTOMO/dec.f90      	\

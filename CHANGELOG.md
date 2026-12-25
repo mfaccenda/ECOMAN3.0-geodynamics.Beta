@@ -66,12 +66,19 @@ Compilation: all programs compile with the Intel and GNU compilers, on Intel and
 `VIZVISC`: the DEM database is searched along the axes used by `DEMviscous`, log10(a1/a3) and log10(a2/a3). Before, the first axis was taken as log10(a1/a2) and the search ended where the database is empty: most aggregates had a zero tensor and were excluded from the Eulerian grid
 
 Initial crystal orientations (`shared_funct/initorient.f90`, new) in `D_REX_S` and `D_REX_M`:
-   - ODFTEX (texmod = 1): regular grid of Euler angles, as before. The results do not change
+   - ODFTEX (texmod = 1): always the super-Fibonacci set, evenly spaced, see below
    - D-Rex (texmod = 0): selected with the new input variable `drexlpoinitmod`. The regular grid of Euler angles, used before, gave weaker fabrics: in simple shear to a shear strain of 10, with 2197 crystals and Mob = 125, the maximum S-wave anisotropy was 7.0% instead of 9.1%
       - `drexlpoinitmod` = 1: super-Fibonacci set, evenly spaced taking into account the orthorhombic symmetry of the crystals
       - `drexlpoinitmod` = 2: original D-Rex start, with one crystal at a random position in each cell of the regular grid. The seed is that of the original code, but the random numbers depend on the compiler
    - the input files need the new line `drexlpoinitmod` after `texmod`, also with texmod = 1. All the input files of the repository are updated
    - results with texmod = 0 differ from those of the previous versions. The `fossilfabric.h5` file should be computed again with `D_REX_S`, and each time `drexlpoinitmod` is changed
+
+ODFTEX (`odfdrx.f90`, rewritten) in `D_REX_S` and `D_REX_M`:
+   - initial orientations: evenly spaced set instead of the regular grid of Euler angles. In the grid no [001] axis of olivine is closer than 20-30 degrees to the axis x3, and the only active slip system, (010)[100], does not change the [001] axes: they only follow the rotation of the flow. When the flow rotates about x3 (all the 2D models in Cartesian coordinates) the maximum of [001] was thus replaced by a ring, and the anisotropy was too weak: in the 2D convection cookbook the median error of the elastic tensors with 1728 crystals was 11%, now it is 1%
+   - new solution of the same equations, exact for a constant strain rate in the frame that rotates with the flow and without trigonometric functions. With the same initial orientations the elastic tensors differ by < 0.2% of their anisotropic part. In the 2D convection cookbook the fabric calculation is about 15 times faster and the memory for the aggregates is 40% less
+   - olivine and enstatite have the same texture: their elastic tensors are averaged together
+   - `odf` in the output files of `D_REX_S` contains the volume fractions of the crystals, with sum 1, also for ODFTEX. Before, it was the orientation density at the crystal, which `viz/read_Cij_LPO.m` used as a volume fraction
+   - `viz/read_Cij_LPO.m`: the pole figures of enstatite use the volume fractions of enstatite (they used those of olivine, because of a misspelled name)
 
 File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangian`, `3Dfse`, `azianis` and `psitomo` files has 5 digits in all programs (before, `D_REX_M` used 5 digits, `VIZTOMO`, `VIZVISC` and the cookbooks used 4). `cookbooks/rename_vtp_files.sh` renames existing `vtp` files
 
@@ -80,7 +87,6 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
    - `fabric_kind_sp.f90`, `fabric_kind_dp.f90` (new): working precision, selected in `bash_compile`
    - `strainLPO.f90`: uses `fabric.f90`; `deriv` removed; `eigen_fse` does not modify the FSE
    - `tensor_calc.f90`: 6x6 averaging for Voigt and Reuss at once
-   - `odfdrx.f90`: vectorised, aggregate index last
 
 - `D_REX_M`:
    - trajectories stored as 2 byte displacements (`DREX_TRAJ=0`: as before)

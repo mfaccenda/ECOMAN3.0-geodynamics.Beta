@@ -1,538 +1,323 @@
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !
-! Developd by Neil Ribe (Laboratoire FAST, Universit\'e Paris-Saclay, CNRS, Orsay, 91405, France)
-! Minor modifications by Manuele Faccenda (Dipartimento di Geoscienze, Universita' di Padova)   
+! ODFTEX: evolution of the olivine and enstatite textures with dynamic recrystallization
 !
-! Related article: 
+! Developed by Neil Ribe (Laboratoire FAST, Universit\'e Paris-Saclay, CNRS, Orsay, 91405, France)
+! Modifications by Manuele Faccenda (Dipartimento di Geoscienze, Universita' di Padova)
+!
+! Related article:
 ! Ribe, N., Faccenda, M., VanderBeek, B.P. ODFTEX: A continuum model for texture evolution with
-! dynamic recrystallization. Submitted to GJI, 2025-2026
+! dynamic recrystallization. Geophysical Journal International, 2026
+!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!
+! Model. Only the slip system (010)[100] of olivine is active. With a, b, c = crystal axes [100],
+! [010], [001], E = strain rate tensor and W = spin of the flow (half the vorticity)
+!
+!     da/dt = W x a + s b ,   db/dt = W x b - s a ,   dc/dt = W x c ,   s = a.E.b
+!     d(ln v)/dt = 2 lambda (s**2 - mean)/eii ,   eii = sqrt(E:E/2)
+!
+! where v is the volume fraction of the crystals that started in a small element of the orientation
+! space. All the elements must have the same volume at the start: any set of evenly spaced
+! orientations can be used.
+!
+! Solution. c only follows the rotation of the flow, which is the same for all the crystals. In the
+! frame that rotates with the flow each crystal thus turns by an angle psi about its fixed axis c.
+! With d = (a0.E.a0 - b0.E.b0)/2 and o = a0.E.b0, where a0, b0 are the initial axes in this frame,
+! and E constant during a time step h,
+!
+!     (cos psi, sin psi) --> (I + tanh(r h)/r | d  o |) (cos psi, sin psi), normalised ; r = sqrt(d**2+o**2)
+!                                             | o -d |
+!     change of ln v = lambda * change of (a.E.a)
+!
+! which are exact and do not need trigonometric functions. The only error comes from the change of
+! E in the rotating frame during h, for which the average is used (second order). For the same reason
+! the strain of consecutive cycles is added, in the rotating frame, and applied to the crystals when it
+! reaches odfstep: the crystals are not updated at each cycle when the time step is small
 !
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE ODFDRX(odfmode,tid,m,fractdisl,f1_ol,f1_opx,acs_ol,acs_opx)
+   MODULE odfstore
 
-   USE comvar
    USE fabric_kind
 
-!  Calculates evolution of ODF with active drx (new one-parameter model)
-!  Accepts an arbitrary velocity gradient tensor (assumed constant in time)
-!  Operative slip system assumed (only one for now):
-!     s=1: (010)[100] (olivine)
-!  The limitation to one slip system means that the only nonzero spin is \dot\psi
-!  Time is scaled by 1/Sqrt[E_{ij} E_{ij}/2]
-
-!  Input parameters:
-!     nbox = number of intervals into which the ranges of ph \in [0,pi], cos(th) \in[-1,1]
-!       and ps \in [0,pi] are divided. The total number of boxes in the discretized Euler 
-!       space is nbox**3.
-!  Output: 
-!     f_ol = ODF for olivine at the centers of each  box in the Euler space
-!     f_opx = ODF for opx
-!
    IMPLICIT NONE
 
-   INTEGER, intent(in) :: odfmode,tid,m
-   DOUBLE PRECISION, intent(in) :: fractdisl
-   DOUBLE PRECISION, DIMENSION(nboxnum), intent(out) ::  f1_ol,f1_opx
-   DOUBLE PRECISION, DIMENSION(nboxnum,3,3), intent(out) ::  acs_ol,acs_opx
+   TYPE odfaggr
+      REAL(wk), ALLOCATABLE :: v(:,:) ! (nodf,3): cos(psi), sin(psi), ln(volume fraction) + constant
+      !v is allocated when it changes for the first time. Before, the texture is the initial one
+      DOUBLE PRECISION :: q(4) = (/ 1d0,0d0,0d0,0d0 /) ! rotation of the flow since the start (unit quaternion)
+      DOUBLE PRECISION :: s = 0d0                      ! strain (eii*time) not yet applied to v
+      DOUBLE PRECISION :: es(5) = 0d0                  ! same for E11-E33, E22-E33, E23, E13, E12, rotating frame
+   END TYPE odfaggr
 
-   INTEGER :: iph,ith,ips,i,j,k,ijk,n,i1,i2,i3,nnum,ntint,s_ol,ideg,ilimit,isteptype
-   DOUBLE PRECISION :: zero,one,tiny,cf
-   DOUBLE PRECISION :: rlam,eii,sumf
-   DOUBLE PRECISION :: dtau,dtau2,taumax,taunew,taustart
-   DOUBLE PRECISION :: phdot,thdot,psdot,divpsdot
-   DOUBLE PRECISION :: c1,drx,frac_opx
-   DOUBLE PRECISION :: rmax
-   DOUBLE PRECISION :: cph,sph,phdot_ext,thdot_ext,psdot_ext,psdot_int
-   DOUBLE PRECISION :: ph,th,ps,dph,dth,dcosth,dps,costh
-   DOUBLE PRECISION :: r12,r23,fintegral,lnf
-   DOUBLE PRECISION, DIMENSION(3) ::  fse_axis,omdot,evals
-   DOUBLE PRECISION, DIMENSION(3,3) ::  o,vg,sr,evects
-   DOUBLE PRECISION, DIMENSION(nbox,nbox,nbox) :: pha,tha,psa,phm,thm,psm        
-   DOUBLE PRECISION, DIMENSION(nbox,nbox,nbox) :: f,f_nodrx,f_ol,f_opx,fnew
-   CHARACTER(LEN=60):: fileout_ol, fileout_opx
+   TYPE(odfaggr), ALLOCATABLE, SAVE :: odfa(:)
 
-   zero = 0.0d0
-   one = 1.0d0
-   tiny = 1.0d-6
+   INTEGER, SAVE :: nodf = 0                            ! number of crystals
+   DOUBLE PRECISION, ALLOCATABLE, SAVE :: odfacs0(:,:,:) ! initial orientations, evenly spaced
+   REAL(wk), ALLOCATABLE, SAVE :: odfg(:,:)             ! (nodf,10): coefficients of E in d and o
 
-   s_ol = 1
-   frac_opx = Xol(rocktype(m))
-   rlam = lambda(rocktype(m))
-   rmax = Mob(rocktype(m))
-   ilimit = 0
-   ideg = 1
+   !Maximum strain (eii*time) applied in one step. With 0.02 the error of the elastic tensors is < 0.2%
+   DOUBLE PRECISION, PARAMETER :: odfstep = 2d-2
 
-   pha = pham(:,:,:,m)
-   tha = tham(:,:,:,m)
-   psa = psam(:,:,:,m)
-   f   =   fm(:,:,:,m)
-   f_nodrx   =   fm_nodrx(:,:,:,m)
+   CONTAINS
 
-!Compute odf evolution
-   IF(odfmode == 0) THEN
+   !!! Initial texture of nmark aggregates with n crystals
+   SUBROUTINE odf_init(nmark,n,acs0)
 
-   !Strain rate tensor
-   sr = e(tid,:,:)
-   !Second invariant of strain rate
-   CALL DSYEVQ3(sr,evects,evals)
-   eii = sqrt(0.5*(evals(1)**2.0 + evals(2)**2.0 + evals(3)**2.0))
+   INTEGER, INTENT(IN) :: nmark,n
+   DOUBLE PRECISION, INTENT(IN) :: acs0(n,3,3)
+   INTEGER, PARAMETER :: p(5) = (/ 1,2,2,1,1 /), q(5) = (/ 1,2,3,3,2 /)
+   INTEGER :: i,k
 
-   !Scale strain rate tensor
-   sr = sr/eii
+   nodf = n
+   ALLOCATE(odfa(nmark),odfacs0(n,3,3),odfg(n,10))
+   odfacs0 = acs0
 
-   !Scaled velocity gradient tensor
-   vg = l(tid,:,:)/eii
+   !Coefficients of E11-E33, E22-E33, E23, E13, E12
+   DO k = 1, 5 ; DO i = 1, n
+      odfg(i,k) = REAL(0.5d0*(acs0(i,1,p(k))*acs0(i,1,q(k)) - acs0(i,2,p(k))*acs0(i,2,q(k))),wk)
+      odfg(i,k+5) = REAL(0.5d0*(acs0(i,1,p(k))*acs0(i,2,q(k)) + acs0(i,2,p(k))*acs0(i,1,q(k))),wk)
+      IF(p(k) /= q(k)) odfg(i,(/k,k+5/)) = 2*odfg(i,(/k,k+5/))
+   END DO ; END DO
 
-! ideg determines whether output Eulerian angles are in degrees or radians
-   if (ideg.eq.1) then
-     cf = 180.0d0/pi
-   else
-     cf = one
-   endif
+   END SUBROUTINE odf_init
 
-! Extrinsic spin (one-half the vorticity)
-   omdot(1) = 0.5*(vg(3,2) - vg(2,3))
-   omdot(2) = 0.5*(vg(1,3) - vg(3,1))
-   omdot(3) = 0.5*(vg(2,1) - vg(1,2))
+   !!! Number of 8 byte words for one aggregate
+   DOUBLE PRECISION FUNCTION odf_words(n)
+   INTEGER, INTENT(IN) :: n
+   odf_words = 3d0*n*STORAGE_SIZE(1._wk)/64 + 10d0
+   END FUNCTION odf_words
 
-   !Compute FSE
-   CALL eigen(m,Fij(:,:,m),evects,evals,1)
-   
-   fse_axis(1) = evals(3)
-   fse_axis(2) = evals(2)
-   fse_axis(3) = evals(1)
-   r12 = dlog(fse_axis(1)/fse_axis(2))
-   r23 = dlog(fse_axis(2)/fse_axis(3))
-   !write(6,*) 'r23, r12 =', r23, r12
+   !!! Back to the initial texture
+   SUBROUTINE odf_reset(m)
+   INTEGER, INTENT(IN) :: m
+   IF(ALLOCATED(odfa(m)%v)) DEALLOCATE(odfa(m)%v)
+   odfa(m)%q = (/ 1d0,0d0,0d0,0d0 /) ; odfa(m)%s = 0d0 ; odfa(m)%es = 0d0
+   END SUBROUTINE odf_reset
 
-   if (r12.gt.rmax.or.r23.gt.rmax) ilimit = 1  ! limit FSE to (r12,r23) < rmax
+   !!! Direction cosines of the olivine axes (acs) and volume fractions (odf, with sum = 1) of aggregate m
+   SUBROUTINE odf_getacs(m,rlam,acs,odf)
 
-   !Dimensionless timestep and number of steps
-   dtau = MIN(dt,1e-2/eii) 
-   ntint = NINT(dt/dtau)
-   if(ntint > 100) then
-      write(6,*) dt,eii,dtau,ntint
-      stop
-   end if
-   dtau = dt/REAL(ntint)
-   dtau = dtau*eii !non-dimensionalize
-   dtau = dtau*fractdisl
-   dtau2  = dtau/2.0
+   INTEGER, INTENT(IN) :: m
+   DOUBLE PRECISION, INTENT(IN) :: rlam
+   DOUBLE PRECISION, INTENT(OUT) :: acs(nodf,3,3),odf(nodf)
+   DOUBLE PRECISION :: r(3,3),x,y,a(3),b(3)
+   REAL(wk) :: v(nodf,3)
+   INTEGER :: i,j
 
-   c1 = - 2.d0*(sr(1,1)**2 + sr(1,2)**2 + sr(1,1)*sr(2,2) + sr(2,2)**2 + sr(2,3)**2 + sr(3,1)**2)/5.d0
+   !Copy with all the strain applied
+   CALL odf_current(m,rlam,v)
 
-   !Dimensionalize rlam
-   !rlam = rlam *eii     
+   r = odf_rotmat(odfa(m)%q)
 
-      DO nnum = 1, ntint  ! start of time-stepping loop
+   DO j = 1, 3
+!$omp simd private(x,y,a,b)
+      DO i = 1, nodf
+         x = v(i,1) ; y = v(i,2)
+         a(1) = odfacs0(i,1,1) ; a(2) = odfacs0(i,1,2) ; a(3) = odfacs0(i,1,3)
+         b(1) = odfacs0(i,2,1) ; b(2) = odfacs0(i,2,2) ; b(3) = odfacs0(i,2,3)
+         acs(i,1,j) = r(j,1)*(x*a(1)+y*b(1)) + r(j,2)*(x*a(2)+y*b(2)) + r(j,3)*(x*a(3)+y*b(3))
+         acs(i,2,j) = r(j,1)*(x*b(1)-y*a(1)) + r(j,2)*(x*b(2)-y*a(2)) + r(j,3)*(x*b(3)-y*a(3))
+         acs(i,3,j) = r(j,1)*odfacs0(i,3,1) + r(j,2)*odfacs0(i,3,2) + r(j,3)*odfacs0(i,3,3)
+      END DO
+   END DO
 
-   !taustart = (nt - 1)*dtau
-   
-! Half step to midpoint tau + dtau/2
-         CALL STEP(1,pha,tha,psa,pha,tha,psa,phm,thm,psm,f,f_nodrx,nbox,omdot,sr,rlam,c1,ilimit,dtau2)
+   odf = EXP(DBLE(v(:,3)) - MAXVAL(v(:,3)))
+   odf = odf/SUM(odf)
 
-! Full step to tau + dtau
-         CALL STEP(2,pha,tha,psa,phm,thm,psm,pha,tha,psa,f,f_nodrx,nbox,omdot,sr,rlam,c1,ilimit,dtau)
+   END SUBROUTINE odf_getacs
 
-!  Normalize integral of ODF to unity
-         CALL INTEGRAL_DRX(f,f_nodrx,fintegral)
-         if(fintegral < 0 .OR. fintegral > 2.0) write(6,*) 'fintegral =', fintegral, m
-         DO i = 1, nbox; DO j = 1, nbox; DO k = 1, nbox
-           f(i,j,k) = f(i,j,k)/fintegral
-         ENDDO; ENDDO; ENDDO
+   !!! v = texture of aggregate m, including the strain not yet applied
+   SUBROUTINE odf_current(m,rlam,v)
 
-      ENDDO  ! end of time-stepping loop
+   INTEGER, INTENT(IN) :: m
+   DOUBLE PRECISION, INTENT(IN) :: rlam
+   REAL(wk), INTENT(OUT) :: v(nodf,3)
 
-      !Save the new ODF
-      pham(:,:,:,m) = REAL(pha,wk)
-      tham(:,:,:,m) = REAL(tha,wk)
-      psam(:,:,:,m) = REAL(psa,wk)
-      fm(:,:,:,m) = REAL(f,wk)
-      fm_nodrx(:,:,:,m) = REAL(f_nodrx,wk)
-
-!Save ODF to 1D array for Ol and Opx
+   IF(ALLOCATED(odfa(m)%v)) THEN
+      v = odfa(m)%v
    ELSE
+      v(:,1) = 1._wk ; v(:,2:3) = 0._wk
+   END IF
+   IF(odfa(m)%s > 0d0) CALL odf_advance(nodf,odfg,REAL(odfa(m)%es/odfa(m)%s,wk),REAL(odfa(m)%s,wk), &
+                                        REAL(rlam,wk),v(:,1),v(:,2),v(:,3))
 
-!Weight the odf to get sum = 1
-      if(odfmode==1) CALL SCALE_ODF(f,f_nodrx,fnew)
-!Keep original ODF for plotting
-      if(odfmode==2) fnew = f
+   END SUBROUTINE odf_current
 
-! the subroutine EULERIAN_TRANSFORM is particularly fast if 
-! the only active olivine slip system is s_ol = 1, because this slip
-! system defines the reference Eulerian angles.
-!  Transform Eulerian angles for ol and opx 
-      CALL EULERIAN_TRANSFORM(s_ol,fnew,pha,tha,psa,f1_ol,acs_ol)
-      if (frac_opx > 0) CALL EULERIAN_TRANSFORM(4,fnew,pha,tha,psa,f1_opx,acs_opx)
+   !!! Apply the strain added so far to the texture of aggregate m
+   SUBROUTINE odf_flush(m,rlam)
 
-      !Check ODFs               
-      DO iph = 1, nbox
-      DO ith = 1, nbox
-      DO ips = 1, nbox
+   INTEGER, INTENT(IN) :: m
+   DOUBLE PRECISION, INTENT(IN) :: rlam
 
-         i = ips + (ith-1)*nbox + (iph-1)*nbox*nbox
+   IF(odfa(m)%s <= 0d0) RETURN
+   IF(.NOT. ALLOCATED(odfa(m)%v)) THEN
+      ALLOCATE(odfa(m)%v(nodf,3))
+      odfa(m)%v(:,1) = 1._wk ; odfa(m)%v(:,2:3) = 0._wk
+   END IF
+   CALL odf_advance(nodf,odfg,REAL(odfa(m)%es/odfa(m)%s,wk),REAL(odfa(m)%s,wk),REAL(rlam,wk), &
+                    odfa(m)%v(:,1),odfa(m)%v(:,2),odfa(m)%v(:,3))
+   odfa(m)%s = 0d0 ; odfa(m)%es = 0d0
 
-         IF(isnan(f1_ol(i))) then
-            print *,"f1_ol Nan at",i,f1_ol(i),m,rocktype(m),mx1(m),mx2(m),mx3(m)
-            stop
-         END IF
-         IF(isnan(f1_opx(i))) then
-            print *,"f1_opx Nan at",i,f1_opx(i),m,rocktype(m),mx1(m),mx2(m),mx3(m)
-            stop
-         END IF
+   END SUBROUTINE odf_flush
 
-      ENDDO; ENDDO; ENDDO
+   !!! Enstatite: its axes [100],[010],[001] are parallel to [010],[001],[100] of olivine
+   SUBROUTINE odf_ol2opx(acs_ol,acs_opx)
+   DOUBLE PRECISION, INTENT(IN) :: acs_ol(nodf,3,3)
+   DOUBLE PRECISION, INTENT(OUT) :: acs_opx(nodf,3,3)
+   acs_opx(:,1,:) = acs_ol(:,2,:)
+   acs_opx(:,2,:) = acs_ol(:,3,:)
+   acs_opx(:,3,:) = acs_ol(:,1,:)
+   END SUBROUTINE odf_ol2opx
 
+   !!! Add to the olivine tensor C0 (6x6) that of enstatite, C1, multiplied by w and written in the
+   !!! axes of olivine: the two phases have the same texture and one average is sufficient
+   SUBROUTINE odf_addopx(w,C1,C0)
+   DOUBLE PRECISION, INTENT(IN) :: w,C1(6,6)
+   DOUBLE PRECISION, INTENT(INOUT) :: C0(6,6)
+   INTEGER, PARAMETER :: p(6) = (/ 2,3,1,5,6,4 /)
+   C0(p,p) = C0(p,p) + w*C1
+   END SUBROUTINE odf_addopx
+
+   !!! One step h (strain) of all the crystals. en = E11-E33, E22-E33, E23, E13, E12, divided by eii,
+   !!! in the frame that rotates with the flow
+   SUBROUTINE odf_advance(n,g,en,h,rlam,x,y,lnv)
+
+   INTEGER, INTENT(IN) :: n
+   REAL(wk), INTENT(IN) :: g(n,10),en(5),h,rlam
+   REAL(wk), INTENT(INOUT) :: x(n),y(n),lnv(n)
+   REAL(wk) :: d,o,t,u,v,r,s
+   INTEGER :: i
+
+!$omp simd private(d,o,t,u,v,r,s)
+   DO i = 1, n
+      d = g(i,1)*en(1) + g(i,2)*en(2) + g(i,3)*en(3) + g(i,4)*en(4) + g(i,5)*en(5)
+      o = g(i,6)*en(1) + g(i,7)*en(2) + g(i,8)*en(3) + g(i,9)*en(4) + g(i,10)*en(5)
+      !t = tanh(r*h)/r, r*h <= odfstep
+      t = (d*d + o*o)*h*h
+      t = h*(1._wk - t*(1._wk/3 - t*(2._wk/15)))
+      u = d*x(i) + o*y(i)
+      v = o*x(i) - d*y(i)
+      s = x(i)*u + y(i)*v
+      u = x(i) + t*u
+      v = y(i) + t*v
+      r = 1._wk/SQRT(u*u + v*v)
+      x(i) = u*r
+      y(i) = v*r
+      lnv(i) = lnv(i) + rlam*(x(i)*(d*x(i) + o*y(i)) + y(i)*(o*x(i) - d*y(i)) - s)
+   END DO
+
+   END SUBROUTINE odf_advance
+
+   !!! Quaternion of the rotation vector v (radians)
+   FUNCTION odf_rotvec(v) RESULT(q)
+   DOUBLE PRECISION, INTENT(IN) :: v(3)
+   DOUBLE PRECISION :: q(4),a
+   a = SQRT(SUM(v**2))
+   q = (/ 1d0,0d0,0d0,0d0 /)
+   IF(a > 0d0) THEN ; q(1) = COS(a/2) ; q(2:4) = v*SIN(a/2)/a ; END IF
+   END FUNCTION odf_rotvec
+
+   !!! Rotation b followed by rotation a
+   FUNCTION odf_qmul(a,b) RESULT(q)
+   DOUBLE PRECISION, INTENT(IN) :: a(4),b(4)
+   DOUBLE PRECISION :: q(4)
+   q(1) = a(1)*b(1) - a(2)*b(2) - a(3)*b(3) - a(4)*b(4)
+   q(2) = a(1)*b(2) + a(2)*b(1) + a(3)*b(4) - a(4)*b(3)
+   q(3) = a(1)*b(3) - a(2)*b(4) + a(3)*b(1) + a(4)*b(2)
+   q(4) = a(1)*b(4) + a(2)*b(3) - a(3)*b(2) + a(4)*b(1)
+   q = q/SQRT(SUM(q**2))
+   END FUNCTION odf_qmul
+
+   !!! Rotation matrix: external components = r * components in the rotating frame
+   FUNCTION odf_rotmat(q) RESULT(r)
+   DOUBLE PRECISION, INTENT(IN) :: q(4)
+   DOUBLE PRECISION :: r(3,3),w,x,y,z
+   w = q(1) ; x = q(2) ; y = q(3) ; z = q(4)
+   r(1,1) = 1d0-2d0*(y*y+z*z) ; r(1,2) = 2d0*(x*y-w*z)     ; r(1,3) = 2d0*(x*z+w*y)
+   r(2,1) = 2d0*(x*y+w*z)     ; r(2,2) = 1d0-2d0*(x*x+z*z) ; r(2,3) = 2d0*(y*z-w*x)
+   r(3,1) = 2d0*(x*z-w*y)     ; r(3,2) = 2d0*(y*z+w*x)     ; r(3,3) = 1d0-2d0*(x*x+y*y)
+   END FUNCTION odf_rotmat
+
+   !!! .TRUE. if the semiaxes a1 > a2 > a3 of the finite strain ellipsoid certainly have ln(a1/a2) and
+   !!! ln(a2/a3) <= rmax. Uses a1**2 <= tr(F*F') and 1/a3**2 <= tr((F*F')**-1): the eigenvalues,
+   !!! which take longer, are needed only when it is .FALSE.
+   LOGICAL FUNCTION odf_fsesmall(f,rmax)
+   DOUBLE PRECISION, INTENT(IN) :: f(3,3),rmax
+   DOUBLE PRECISION :: a(3,3),det,t
+   INTEGER :: i,j,i1,i2,j1,j2
+   DO j = 1, 3 ; DO i = 1, 3
+      i1 = MOD(i,3)+1 ; i2 = MOD(i+1,3)+1 ; j1 = MOD(j,3)+1 ; j2 = MOD(j+1,3)+1
+      a(i,j) = f(i1,j1)*f(i2,j2) - f(i1,j2)*f(i2,j1)
+   END DO ; END DO
+   det = f(1,1)*a(1,1) + f(1,2)*a(1,2) + f(1,3)*a(1,3)
+   t = SUM(f**2)
+   odf_fsesmall = t < 1d6 .AND. t*SUM(a**2) < det**2*EXP(2d0*MIN(rmax,14d0))
+   END FUNCTION odf_fsesmall
+
+   END MODULE odfstore
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Texture of aggregate m after the time dt, from the velocity gradient   !!!
+!!! l(tid,:,:). fractdisl = fraction of deformation by dislocation creep   !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE odftex_step(tid,m,fractdisl)
+
+   USE comvar
+   USE odfstore
+
+   IMPLICIT NONE
+
+   INTEGER, intent(in) :: tid,m
+   DOUBLE PRECISION, intent(in) :: fractdisl
+   INTEGER :: i,nstep
+   DOUBLE PRECISION :: eii,h,rlam,r12,r23,qh(4),q(4),ec(3,3),r(3,3),evects(3,3),evals(3)
+   LOGICAL :: limited
+
+   !Square root of the second invariant of the strain rate tensor
+   eii = SQRT(0.5d0*SUM(e(tid,:,:)**2))
+   IF(.NOT. eii*fractdisl > 0d0) RETURN
+   rlam = lambda(rocktype(m))
+
+   IF(dt*eii > 1d0) THEN
+      write(6,*) 'ODFTEX: strain > 1 in one cycle. dt, eii, aggregate = ',dt,eii,m
+      stop
    END IF
 
-   if(0==1) THEN
-      OPEN (31,file='ol.out')
-      !OPEN (32,file=fileout_opx)
-      DO i = 1, nbox; DO j = 1, nbox; DO k = 1, nbox
-         ijk = i + (j-1)*nbox + (k-1)*nbox*nbox
-         write(31,1002) cf*pha(i,j,k),cf*tha(i,j,k),cf*psa(i,j,k),f1_ol(ijk)
-         !write(32,1002) cf*ph_opx(i,j,k),cf*th_opx(i,j,k),cf*ps_opx(i,j,k),f_opx(i,j,k)
-      ENDDO; ENDDO; ENDDO
-      CLOSE (31)
-      !CLOSE (32)
-
-     1000 format(3i5,4(1pe13.5))
-     1001 format(4(1pe14.6))
-     1002 format(4(1pe11.3))
-   end if
-
-   RETURN
-
-   END SUBROUTINE ODFDRX
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE STEP(isteptype,ph1,th1,ps1,phm,thm,psm,ph2,th2,ps2,f,f_nodrx,nbox,omdot,sr,rlam,c1,ilimit,dt)
-!  Advances solution by a time dt
-!  (ph1,th1,ps1): initial Eulerian angles
-!  (phm,thm,psm): Eulerian angles for which RHS is  calculated
-!  (ph2,th2,ps2): final Eulerian angles
-!  isteptype = 1: Euler half-step by dtau/2 to advance Eulerian angles along characteristics
-!  isteptype = 2: full midpoint time step by dtau; also advances the ODF
-!  Intrinsic spin psdot = a1.sr.a2 and its derivative w/r to psi, a2.sr.a2 - a1.sr.a1 (as in
-!  PSDOT_CALC_GENERAL, because da1/dpsi = a2 and da2/dpsi = -a1), a1,a2 = 1st and 2nd crystal axes
-   IMPLICIT NONE
-   INTEGER :: i,nbox,ilimit,isteptype
-   DOUBLE PRECISION :: rlam,c1,dt,cph,sph,cth,sth,cps,sps,phdot,thdot,psdot,divpsdot,fint,x
-   DOUBLE PRECISION :: a11,a12,a13,a21,a22,a23,b1,b2,b3,s11,s22,s33,s12,s23,s31,o1,o2,o3
-   DOUBLE PRECISION, DIMENSION(nbox**3) :: ph1,th1,ps1,ph2,th2,ps2,phm,thm,psm,f,f_nodrx        
-   DOUBLE PRECISION, DIMENSION(3,3) :: sr
-   DOUBLE PRECISION, DIMENSION(3) :: omdot
-
-   s11 = sr(1,1) ; s22 = sr(2,2) ; s33 = sr(3,3) ; s12 = sr(1,2) ; s23 = sr(2,3) ; s31 = sr(3,1)
-   o1 = omdot(1) ; o2 = omdot(2) ; o3 = omdot(3)
-   fint = 1d0 ; IF(ilimit == 1) fint = 0d0 ! no intrinsic spin and drx when the FSE is limited
-
-!$omp simd private(cph,sph,cth,sth,cps,sps,a11,a12,a13,a21,a22,a23,b1,b2,b3,x,phdot,thdot,psdot,divpsdot)
-   DO i = 1, nbox**3
-     cph = COS(phm(i)) ; sph = SIN(phm(i))
-     cth = COS(thm(i)) ; sth = SIN(thm(i))
-     cps = COS(psm(i)) ; sps = SIN(psm(i))
-
-     a11 =  cps*cph - cth*sph*sps ; a12 =  cps*sph + cth*cph*sps ; a13 = sps*sth
-     a21 = -sps*cph - cth*sph*cps ; a22 = -sps*sph + cth*cph*cps ; a23 = cps*sth
-     b1 = s11*a21 + s12*a22 + s31*a23
-     b2 = s12*a21 + s22*a22 + s23*a23
-     b3 = s31*a21 + s23*a22 + s33*a23
-
-     !Extrinsic + intrinsic spin
-     x = o2*cph - o1*sph
-     psdot = fint*(a11*b1 + a12*b2 + a13*b3)
-     divpsdot = fint*(a21*b1 + a22*b2 + a23*b3 - a11*(s11*a11+s12*a12+s31*a13) &
-              - a12*(s12*a11+s22*a12+s23*a13) - a13*(s31*a11+s23*a12+s33*a13))
-     phdot = o3 + x*cth/sth
-     thdot = o1*cph + o2*sph
-
-     IF(isteptype == 2) THEN
-        f(i) = f(i)*EXP(dt*(fint*rlam*(c1 + 2.d0*psdot**2) - divpsdot))
-        f_nodrx(i) = f_nodrx(i)*EXP(-dt*divpsdot)
-     END IF
-
-     ph2(i) = ph1(i) + dt*phdot
-     th2(i) = th1(i) + dt*thdot
-     ps2(i) = ps1(i) + dt*(psdot - x/sth)
-   ENDDO
-
-   END SUBROUTINE STEP
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE EULERIAN_TRANSFORM(s,f1,ph1,th1,ps1,f3,acs3)
-
-   USE comvar
-
-   IMPLICIT NONE
-   DOUBLE PRECISION, DIMENSION(nbox,nbox,nbox) :: f1,ph1,th1,ps1        
-   DOUBLE PRECISION, DIMENSION(3,3) :: bmat,amat,bamat
-   DOUBLE PRECISION, DIMENSION(nboxnum) :: f3
-   DOUBLE PRECISION, DIMENSION(nboxnum,3,3) :: acs3
-   DOUBLE PRECISION :: zero,one,volfract
-   INTEGER :: s,i,j,k,ijk
-   zero = 0.0d0
-   one = 1.0d0
-
-   IF (s.eq.1) THEN
-     DO i = 1, nbox; DO j = 1, nbox; DO k = 1, nbox
-       ijk = k + (j-1)*nbox + (i-1)*nbox*nbox
-       CALL EULER_TO_DIRCOS(ph1(i,j,k),th1(i,j,k),ps1(i,j,k),acs3(ijk,:,:))
-       f3(ijk) = f1(i,j,k)
-     ENDDO; ENDDO; ENDDO
-     RETURN   
-   ENDIF
-
-   DO i=1,3; DO j=1,3
-     bmat(i,j) = zero 
-   ENDDO; ENDDO
-   IF (s.eq.2) THEN
-     bmat(1,1) = one
-     bmat(2,3) = one
-     bmat(3,2) = -one
-   ENDIF
-   IF (s.eq.3) THEN
-     bmat(1,3) = 1.0d0
-     bmat(2,2) = -1.0d0
-     bmat(3,1) = 1.0d0
-   ENDIF
-   IF (s.eq.4) THEN
-     bmat(1,2) = one
-     bmat(2,3) = one
-     bmat(3,1) = one
-   ENDIF
-
-   DO i = 1, nbox; DO j = 1, nbox; DO k = 1, nbox
-     ijk = k + (j-1)*nbox + (i-1)*nbox*nbox
-     CALL EULER_TO_DIRCOS(ph1(i,j,k),th1(i,j,k),ps1(i,j,k),amat)
-     acs3(ijk,:,:) = MATMUL(bmat(:,:),amat(:,:)) 
-     
-     f3(ijk) = f1(i,j,k)
-   ENDDO; ENDDO; ENDDO
-
-   RETURN
-   END SUBROUTINE EULERIAN_TRANSFORM
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE PSDOT_CALC_GENERAL(ph,th,ps,sr,psdot,divpsdot)
-! Calculates intrinsic spin gdot and its derivatives
-   IMPLICIT NONE
-   DOUBLE PRECISION :: ph,th,ps,psdot,divpsdot
-   DOUBLE PRECISION :: cph,sph,cth,sth,cps,sps
-   DOUBLE PRECISION, DIMENSION (3,3) :: sr,a,daps
-   
-   CALL EULER_TO_DIRCOS(ph,th,ps,a)
-
-   cph = dcos(ph)
-   sph = dsin(ph)
-   cth = dcos(th)
-   sth = dsin(th)
-   cps = dcos(ps)
-   sps = dsin(ps)
-! derivatives of a(i,j) w/r to ps
-   daps(1,1) = -(cps*cth*sph) - cph*sps 
-   daps(1,2) = cph*cps*cth - sph*sps
-   daps(1,3) = cps*sth
-   daps(2,1) = -(cph*cps) + cth*sph*sps
-   daps(2,2) = -(cps*sph) - cph*cth*sps
-   daps(2,3) = -(sps*sth)
-   daps(3,1) = 0.d0
-   daps(3,2) = 0.d0
-   daps(3,3) = 0.d0
-
-   psdot = a(1,2)*(a(2,1)*sr(1,2) + a(2,2)*sr(2,2) + a(2,3)*sr(2,3))  &
-         + a(1,1)*(a(2,1)*sr(1,1) + a(2,2)*sr(1,2) + a(2,3)*sr(3,1))  &
-         + a(1,3)*(a(2,2)*sr(2,3) + a(2,1)*sr(3,1) + a(2,3)*sr(3,3)) 
-   divpsdot = daps(1,2)*(a(2,1)*sr(1,2) + a(2,2)*sr(2,2) + a(2,3)*sr(2,3)) +   &
-         a(1,2)*(daps(2,1)*sr(1,2) + daps(2,2)*sr(2,2) + daps(2,3)*sr(2,3)) +      &
-         daps(1,1)*(a(2,1)*sr(1,1) + a(2,2)*sr(1,2) + a(2,3)*sr(3,1)) +        &
-         a(1,1)*(daps(2,1)*sr(1,1) + daps(2,2)*sr(1,2) + daps(2,3)*sr(3,1)) +      &
-         daps(1,3)*(a(2,2)*sr(2,3) + a(2,1)*sr(3,1) + a(2,3)*sr(3,3)) +        &
-         a(1,3)*(daps(2,2)*sr(2,3) + daps(2,1)*sr(3,1) + daps(2,3)*sr(3,3))
-
-   RETURN
-   END SUBROUTINE PSDOT_CALC_GENERAL
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE PSDOT_CALC(ph,th,ps,e1,e2,psdot,divpsdot)
-! Calculates psdot and its derivative divpsdot w/r to ps
-   IMPLICIT NONE
-   DOUBLE PRECISION :: ph,th,ps,e1,e2,e3,psdot,divpsdot 
-   DOUBLE PRECISION :: cph,sph,c2ph,s2ph
-   DOUBLE PRECISION :: cth,sth,c2th,s2th
-   DOUBLE PRECISION :: c2ps,s2ps
-   DOUBLE PRECISION :: e1m2,e2m3
-   DOUBLE PRECISION :: bigf,bigg,bigh,bigp,bigq
-
-   e3 = - e1 - e2
-   cph = dcos(ph)
-   sph = dsin(ph)
-   c2ph = dcos(2*ph)
-   s2ph = dsin(2*ph)
-   cth = dcos(th)
-   sth = dsin(th)
-   c2th = dcos(2*th)
-   s2th = dsin(2*th)
-   c2ps = dcos(2*ps)
-   s2ps = dsin(2*ps)
-   e1m2 = e1 - e2
-   e2m3 = e2 - e3
-   bigf = - s2ph*cth
-   bigg = sph**2*cth**2 - cph**2
-   bigh = - sth**2
-   bigp = e1m2*bigf
-   bigq = e1m2*bigg + e2m3*bigh
-
-   psdot = 0.5*(bigp*c2ps + bigq*s2ps)
-   divpsdot = -bigp*s2ps + bigq*c2ps
-
-   RETURN
-   END SUBROUTINE PSDOT_CALC
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE FSE_LIMIT(rmax,r12,r23)
-!  Limits the FSE to prevent excessively concentrated textures
-
-   IMPLICIT NONE
-
-   DOUBLE PRECISION :: rmax,r12,r23,varphi,pi
-
-   pi = 4.0d0*datan(1.0d0)
-
-   varphi = datan2(r12,r23)
-   if (r12.le.r23) then 
-     r23 = rmax
-     r12 = rmax*dtan(varphi)
-   else
-     r12 = rmax
-     r23 = rmax*dtan(pi/2.d0 - varphi)
-   endif
-
-   END SUBROUTINE FSE_LIMIT
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE EULER_TO_DIRCOS(ph,th,ps,o)
-!  Calculate direction cosines corresponding to given Eulerian angles
-
-   IMPLICIT NONE
-
-   DOUBLE PRECISION :: ph,th,ps
-   DOUBLE PRECISION :: cph,cth,cps,sph,sth,sps
-   DOUBLE PRECISION, DIMENSION(3,3) :: o
-
-   cph = dcos(ph)
-   cth = dcos(th)
-   cps = dcos(ps)
-   sph = dsin(ph)
-   sth = dsin(th)
-   sps = dsin(ps)
-
-   o(1,1) =   cps*cph  - cth*sph*sps 
-   o(1,2) =   cps*sph  + cth*cph*sps
-   o(1,3) =   sps*sth 
-   o(2,1) = - sps*cph  - cth*sph*cps 
-   o(2,2) = - sps*sph  + cth*cph*cps 
-   o(2,3) =   cps*sth 
-   o(3,1) =   sph*sth 
-   o(3,2) = - cph*sth 
-   o(3,3) =   cth 
-
-   return
-
-   END SUBROUTINE EULER_TO_DIRCOS
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE DIRCOS_TO_EULER(o,ph,th,ps)
-!  Calculates Eulerian angles corresponding to a given matrix of direction cosines
-
-   IMPLICIT NONE
-
-   DOUBLE PRECISION :: ph,th,ps,pi
-   DOUBLE PRECISION, DIMENSION(3,3) :: o
-
-   pi = 4.0d0*datan(1.0d0)
-
-   th = dacos(o(3,3))
-   ph = datan2(o(3,1),-o(3,2))
-   ps = datan2(o(1,3),o(2,3))
- 
-   return
-
-   END SUBROUTINE DIRCOS_TO_EULER
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE INTEGRAL_DRX(odff,odff_nodrx,integral)
-!  Approximate calculation of (1/(2 Pi**2)) Integral(f dg)
-!  Uses dg/odf_nodrx as an estimate of the elemental volume of the Euler
-!    space for point (i,j,k)
-!  Result = 1 exactly if drx is turned off
-
-   USE comvar
-
-   IMPLICIT NONE
-
-   INTEGER :: i,j,k,iphm1,ithm1,ipsm1
-   DOUBLE PRECISION :: integral,df,ph_side,x_side,ps_side,xp,xm,box
-   DOUBLE PRECISION :: dcosth,dph,dps,dg
-   DOUBLE PRECISION, DIMENSION(nbox,nbox,nbox) :: odff,odff_nodrx
-
-   !pi = 4.0d0*datan(1.0d0)
-
-   dcosth = 2.0d0/nbox
-   dph = pi/nbox
-   dps = pi/nbox
-   dg = dcosth*dph*dps
-
-   integral = 0.0d0
-   DO i = 1, nbox; DO j = 1, nbox; DO k = 1, nbox
-      integral = integral + dg*odff(i,j,k)/odff_nodrx(i,j,k)
-   ENDDO; ENDDO; ENDDO
-   integral = integral/(2.0*pi**2)
-
-   END SUBROUTINE INTEGRAL_DRX
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE SCALE_ODF(odff,odff_nodrx,odffscaled)
-!  Approximate calculation of (1/(2 Pi**2)) Integral(f dg)
-!  Uses dg/odf_nodrx as an estimate of the elemental volume of the Euler
-!    space for point (i,j,k)
-!  Result = 1 exactly if drx is turned off
-
-   USE comvar
-
-   IMPLICIT NONE
-
-   INTEGER :: i,j,k
-   DOUBLE PRECISION :: dcosth,dph,dps,dg
-   DOUBLE PRECISION, DIMENSION(nbox,nbox,nbox) :: odff,odff_nodrx,odffscaled
-
-   !pi = 4.0d0*datan(1.0d0)
-
-   dcosth = 2.0d0/nbox
-   dph = pi/nbox
-   dps = pi/nbox
-   dg = dcosth*dph*dps/(2.0*pi**2)
-
-   DO i = 1, nbox; DO j = 1, nbox; DO k = 1, nbox
-      odffscaled(i,j,k) =  dg*odff(i,j,k)/odff_nodrx(i,j,k)
-   ENDDO; ENDDO; ENDDO
-
-   END SUBROUTINE SCALE_ODF    
+   !Limits the FSE to prevent excessively concentrated textures: when it is too long only the
+   !rotation of the flow is applied
+   limited = .FALSE.
+   IF(.NOT. odf_fsesmall(Fij(:,:,m),Mob(rocktype(m)))) THEN
+      CALL eigen(m,Fij(:,:,m),evects,evals,1)
+      r12 = LOG(evals(3)/evals(2))
+      r23 = LOG(evals(2)/evals(1))
+      limited = r12 > Mob(rocktype(m)) .OR. r23 > Mob(rocktype(m))
+   END IF
+
+   nstep = MAX(1,CEILING(dt*fractdisl*eii/odfstep - 1d-6))
+   h = dt*fractdisl/nstep
+
+   !Rotation of the flow in half a step
+   qh = odf_rotvec(0.25d0*h*(/ l(tid,3,2)-l(tid,2,3), l(tid,1,3)-l(tid,3,1), l(tid,2,1)-l(tid,1,2) /))
+
+   q = odfa(m)%q
+   DO i = 1, nstep
+
+      q = odf_qmul(qh,q)
+
+      IF(.NOT. limited) THEN
+         IF(odfa(m)%s + h*eii > odfstep*(1d0 + 1d-6)) CALL odf_flush(m,rlam)
+         r = odf_rotmat(q)
+         ec = MATMUL(TRANSPOSE(r),MATMUL(e(tid,:,:),r))
+         odfa(m)%es = odfa(m)%es + h*(/ ec(1,1)-ec(3,3),ec(2,2)-ec(3,3),ec(2,3),ec(1,3),ec(1,2) /)
+         odfa(m)%s = odfa(m)%s + h*eii
+      END IF
+
+      q = odf_qmul(qh,q)
+
+   END DO
+   odfa(m)%q = q
+
+   END SUBROUTINE odftex_step

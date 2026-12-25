@@ -169,7 +169,7 @@ for stp_strain = 1:strainnum
             ss = specimenSymmetry('mmm');%'mmm',[4.7646,10.2296,5.9942],'x||a','z||c','mineral','Olivine');
 
             acs = h5read(filename,'/acs_ens');
-            odftxex = h5read(filename,'/odf_ens');
+            odftex = h5read(filename,'/odf_ens');
 
             acs=permute(acs,[3,2,1]);
             numgrains=size(acs,3);

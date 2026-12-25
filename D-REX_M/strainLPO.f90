@@ -356,25 +356,6 @@
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE odftex_step(tid,m,fractdisl)
-
-   USE comvar
-
-   IMPLICIT NONE
-
-   INTEGER, intent(in) :: m,tid
-   DOUBLE PRECISION, intent(in) :: fractdisl
-   DOUBLE PRECISION, DIMENSION(nboxnum) :: f1,f2
-   DOUBLE PRECISION, DIMENSION(nboxnum,3,3) :: a1,a2
-   ! not used when ODFDRX is called with odfmode = 0
-
-   CALL ODFDRX(0,tid,m,fractdisl,f1,f2,a1,a2)
-
-   END SUBROUTINE odftex_step
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
    SUBROUTINE eigen(m,fse,evects,evals,stretchmod)
 
    USE comvar

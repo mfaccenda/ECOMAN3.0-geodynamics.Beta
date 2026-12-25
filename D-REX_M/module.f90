@@ -57,8 +57,6 @@
    CHARACTER (3) :: dt_to_str
    ! Operating modes
    INTEGER :: texmod,drexlpoinitmod,fsemod,ptmod,fractdislmod,fabrictransformmod,uppermantlemod,eosmod,fossilfabric
-   ! ODFTEX parameters and variables
-   INTEGER :: nbox3,nbox,nboxnum
 
 !!! Density thermodynamic database
    
@@ -149,12 +147,9 @@
    INTEGER, DIMENSION(3,3) :: ijkl ! tensor of indices to form Cijkl from Sij
    INTEGER, DIMENSION(6) :: l1,l2 ! tensot of indices to form Sij from Cijkl
 
-   ! volume fractions and orientations of the crystals are in module fabstore (fabric.f90)
+   ! volume fractions and orientations of the crystals are in modules fabstore (fabric.f90) and odfstore (odfdrx.f90)
 
    DOUBLE PRECISION, DIMENSION(:,:,:),   ALLOCATABLE :: acs0
-!   DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: f1_ol,f1_opx
-   REAL(wk), DIMENSION(:,:,:,:), ALLOCATABLE :: pham,tham,psam,fm,fm_nodrx ! (nbox,nbox,nbox,marknum)
-   DOUBLE PRECISION, DIMENSION(:,:,:), ALLOCATABLE :: pha0,tha0,psa0,f0
    !! matrix of direction cosine
 
 !!! Output

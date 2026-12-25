@@ -50,21 +50,19 @@
 
    USE comvar
    USE fabstore
+   USE odfstore
 
    IMPLICIT NONE
 
    INTEGER :: i,j,m
-   DOUBLE PRECISION :: mtk,mpgpa,fintegral
-   DOUBLE PRECISION, DIMENSION(6,6) :: C0,Cav,CMP,CMP0,Sav1,CMP6,Voigt,Reuss
-   DOUBLE PRECISION, DIMENSION(nboxnum) :: f1_ol,f1_opx
-   DOUBLE PRECISION, DIMENSION(nboxnum,3,3) :: acs_ol,acs_opx
+   DOUBLE PRECISION :: mtk,mpgpa
+   DOUBLE PRECISION, DIMENSION(6,6) :: C0,Cav,CMP,CMP0,Sav1,CMP6,Voigt,Reuss,C1,CMP1
+   DOUBLE PRECISION, DIMENSION(size) :: f1_ol,f1_opx
+   DOUBLE PRECISION, DIMENSION(size,3,3) :: acs_ol,acs_opx
 
    !All 4th order tensors are 6x6 matrices with the index convention of l1,l2 
 
-   !Run ODFTEX
-10 IF(texmod > 0 .AND. rocktype(m) == 1 ) CALL ODFDRX(1,0,m,1d0,f1_ol,f1_opx,acs_ol,acs_opx)
-
-   Cav = 0d0 ; CMP = 0d0 ; Sav1 = 0d0 ; Voigt = 0d0 ; Reuss = 0d0
+10 Cav = 0d0 ; CMP = 0d0 ; Sav1 = 0d0 ; Voigt = 0d0 ; Reuss = 0d0
 
    !!! Major phase
 
@@ -88,23 +86,35 @@
          CMP = CMP6*Xol(rocktype(m))
       END IF
 
+   ELSE IF(texmod > 0) THEN
+
+      !ODFTEX: olivine and enstatite have the same texture and are averaged together
+      C0 = C0*Xol(1) ; CMP0 = CMP0*Xol(1)
+      IF(Xol(1) < 1d0) THEN
+         CALL S0_2_C0(2,m,mtk,mpgpa,C1,CMP1)
+         CALL odf_addopx(1d0-Xol(1),C1,C0)
+         CALL odf_addopx(1d0-Xol(1),CMP1,CMP0)
+      END IF
+      CALL odf_getacs(m,lambda(1),acs_ol,f1_ol)
+      CALL Caverage(size,1d0,f1_ol,acs_ol,fractvoigt,C0,CMP0,Cav,CMP)
+
    ELSE
 
-      IF(texmod == 0) CALL fab_getacs(1,m,acs_ol,f1_ol)
-      CALL Caverage(nboxnum,Xol(rocktype(m)),f1_ol,acs_ol,fractvoigt,C0,CMP0,Cav,CMP)
+      CALL fab_getacs(1,m,acs_ol,f1_ol)
+      CALL Caverage(size,Xol(rocktype(m)),f1_ol,acs_ol,fractvoigt,C0,CMP0,Cav,CMP)
 
    END IF
 
    !!! Minor phase
-   IF(Xol(rocktype(m)) < 1d0) THEN
+   IF(Xol(rocktype(m)) < 1d0 .AND. .NOT. (texmod > 0 .AND. rocktype(m) == 1)) THEN
 
    !!! single crystal stiffness and compliance tensors
    CALL S0_2_C0(2,m,mtk,mpgpa,C0,CMP0)
    
    IF(rocktype(m) == 1) THEN
 
-      IF(texmod == 0) CALL fab_getacs(2,m,acs_opx,f1_opx)
-      CALL Caverage(nboxnum,1d0-Xol(rocktype(m)),f1_opx,acs_opx,fractvoigt,C0,CMP0,Cav,CMP)
+      CALL fab_getacs(2,m,acs_opx,f1_opx)
+      CALL Caverage(size,1d0-Xol(rocktype(m)),f1_opx,acs_opx,fractvoigt,C0,CMP0,Cav,CMP)
 
    ELSE
 
@@ -132,19 +142,12 @@
       IF(notfinite(Cav(1,1))) THEN ; print *,"Cav Nan at"
       ELSE ; print *,"Cav too large at" ; END IF
 
-      write(*,'(2i10,8f17.6)') m,rocktype(m),mx1(m),mx2(m),mx3(m),mtk,mpgpa,sum(f1_ol),sum(f1_opx),Cav(1,1)
+      write(*,'(2i10,8f17.6)') m,rocktype(m),mx1(m),mx2(m),mx3(m),mtk,mpgpa,sum(f1_ol),Cav(1,1)
 
       IF(texmod == 0 ) THEN
          CALL fab_reset(m)
       ELSE
-         !  Normalize integral of ODF to unity
-         CALL INTEGRAL_DRX(DBLE(fm(:,:,:,m)),DBLE(fm_nodrx(:,:,:,m)),fintegral)
-         write(6,*) 'fintegral =', fintegral, m
-         pham(:,:,:,m) = REAL(pha0,wk)
-         tham(:,:,:,m) = REAL(tha0,wk)
-         psam(:,:,:,m) = REAL(psa0,wk)
-         fm(:,:,:,m) = REAL(f0,wk)
-         fm_nodrx(:,:,:,m) = REAL(f0,wk)
+         CALL odf_reset(m)
       END IF
 
       goto 10

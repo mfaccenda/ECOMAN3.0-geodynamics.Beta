@@ -50,6 +50,7 @@
 
    USE comvar
    USE fabstore
+   USE odfstore
    USE hdf5
    USE omp_lib
 
@@ -63,7 +64,6 @@
 
    ! eulerian angles
    DOUBLE PRECISION :: phi1,theta,phi2,memnodes,memmark,dummy,lr,cr
-   DOUBLE PRECISION :: dph,dcosth,dps,costh
 
    ! matrixes of initial random eulerian angles
    DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: Rhodum,Vpdum,Vsdum
@@ -240,7 +240,6 @@
 
 !!! initial size
    size = size3**3
-   nboxnum = size3**3
 
 !!! Xol given as a percentage
    Xol = Xol/1d2
@@ -463,70 +462,34 @@
 
    CALL elastic_database(S0,dS0dp,dS0dp2,dS0dt,dS0dpt,dS0dp5,dS0dt5)
 
-   nbox = size3
-
-!!! D-REX
-   IF(texmod == 0) THEN
-
 !!! Same grain size and initial orientations acs0 (shared_funct/initorient.f90), equal in all MPI processes.
 !!! Memory for the fabric of an aggregate is allocated when it is modified for the first time (see fabstore in
-!!! fabric.f90): the value printed below is the maximum
+!!! fabric.f90 and odfstore in odfdrx.f90): the value printed below is the maximum
 
    ALLOCATE(acs0(size,3,3))
-   if ( rankMPI .eq. 1 ) CALL init_orientations(drexlpoinitmod,size3,size,acs0)
-   CALL MPI_BCAST(acs0,9*size,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,errMPI)
 
-   CALL fab_init(marknum,size,acs0)
-   CALL fab_setup(size,tau,stressexp,lambda,Mob,chi,Xol)
+   IF(texmod == 0) THEN
 
-   memmark = memmark + 2d0*marknum*fab_words(size)
+!!! D-REX
+
+      if ( rankMPI .eq. 1 ) CALL init_orientations(drexlpoinitmod,size3,size,acs0)
+      CALL MPI_BCAST(acs0,9*size,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,errMPI)
+
+      CALL fab_init(marknum,size,acs0)
+      CALL fab_setup(size,tau,stressexp,lambda,Mob,chi,Xol)
+
+      memmark = memmark + 2d0*marknum*fab_words(size)
 
    ELSE
 
-!!! Define ODFTEX parameters and regular grid of Euler angles
+!!! ODFTEX: always the evenly spaced set
 
-   if ( rankMPI .eq. 1 ) then
-      write(*,"(a)") ' Initial orientations: regular grid of Euler angles'
-      write(*,*)
-   endif
+      if ( rankMPI .eq. 1 ) CALL init_orientations(1,size3,size,acs0)
+      CALL MPI_BCAST(acs0,9*size,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,errMPI)
 
-   nbox = size3
-   nboxnum = size3**3.0d0
-   size = nboxnum
-   ALLOCATE(pham(nbox,nbox,nbox,marknum),pha0(nbox,nbox,nbox))
-   ALLOCATE(tham(nbox,nbox,nbox,marknum),tha0(nbox,nbox,nbox))
-   ALLOCATE(psam(nbox,nbox,nbox,marknum),psa0(nbox,nbox,nbox))
-   ALLOCATE(fm(nbox,nbox,nbox,marknum),fm_nodrx(nbox,nbox,nbox,marknum),f0(nbox,nbox,nbox))
-   
-   dph = pi/REAL(nbox)
-   dcosth = 2.0d0/REAL(nbox)
-   dps = pi/REAL(nbox)
+      CALL odf_init(marknum,size,acs0)
 
-!  Initial uniform grid in the Euler space; grid points at centers of boxes
-!  to avoid singularities
-   DO i = 1, nbox; DO j = 1, nbox; DO k = 1, nbox
-     pha0(i,j,k) = (i - 0.5)*dph
-     costh = -1.0 + (j - 0.5)*dcosth
-     tha0(i,j,k) = dacos(costh)
-     psa0(i,j,k) = (k - 0.5)*dps
-     f0(i,j,k) = 1.d0
-   ENDDO; ENDDO; ENDDO
-
-!!! Set random initial LPO and same grain size
-
-   memmark = memmark + 5d0*marknum*nboxnum*STORAGE_SIZE(fm)/64
-
-   !$omp parallel do schedule(static,16)
-   DO i = 1 , marknum
-   
-      pham(:,:,:,i) = REAL(pha0,wk)
-      tham(:,:,:,i) = REAL(tha0,wk)
-      psam(:,:,:,i) = REAL(psa0,wk)
-      fm(:,:,:,i) = REAL(f0,wk)
-      fm_nodrx(:,:,:,i) = REAL(f0,wk)
-   
-   END DO
-   !$omp end parallel do
+      memmark = memmark + marknum*odf_words(size)
 
    END IF   
 
