@@ -379,8 +379,8 @@ DO i1=1,nx11
       Rhon(gi) = Rhoref(i2)
 
       !Set isotropic elastic tensor
-      PwaveMod = Vpref(i2)**2.0*Rhoref(i2)
-      SwaveMod = Vsref(i2)**2.0*Rhoref(i2)
+      PwaveMod = Vpref(i2)**2.0*Rhoref(i2)*1.0d-9 !GPa
+      SwaveMod = Vsref(i2)**2.0*Rhoref(i2)*1.0d-9 !GPa
       Savn(:,:,gi) = 0d0
       Savn(1,1,gi) = PwaveMod; Savn(2,2,gi) = Savn(1,1,gi) ; Savn(3,3,gi) = Savn(1,1,gi)  
       Savn(1,2,gi) = PwaveMod - 2*SwaveMod ; Savn(2,1,gi) = Savn(1,2,gi)   
