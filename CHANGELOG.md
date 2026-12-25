@@ -63,6 +63,8 @@ Compilation: all programs compile with the Intel and GNU compilers, on Intel and
 
 `VIZVISC`: the viscosity contrasts of the DEM database are read with the name used by `DEMviscous` (`etacontr`). Before, they were not read and the largest contrast of the database was used, whatever the value of `etac`
 
+`VIZVISC`: the DEM database is searched along the axes used by `DEMviscous`, log10(a1/a3) and log10(a2/a3). Before, the first axis was taken as log10(a1/a2) and the search ended where the database is empty: most aggregates had a zero tensor and were excluded from the Eulerian grid
+
 File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangian`, `3Dfse`, `azianis` and `psitomo` files has 5 digits in all programs (before, `D_REX_M` used 5 digits, `VIZTOMO`, `VIZVISC` and the cookbooks used 4). `cookbooks/rename_vtp_files.sh` renames existing `vtp` files
 
 - `D_REX_S`, `D_REX_M`:

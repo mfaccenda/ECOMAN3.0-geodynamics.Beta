@@ -506,21 +506,23 @@ END IF
 IF(vv < 1) vv = 1
 !dvv = (volinc - vol(vv))/(vol(vv+1)-vol(vv))
 
-!Find nearest a1a2 node
-aa1 = esanum(1)
-IF(esanum(1) > 1) THEN
-   DO WHILE(esa12(aa1,1) > a1a2); aa1 = aa1 - 1 ; END DO
-END IF
-IF(aa1 < 1) aa1 = 1
-!daa1 = (a1a2 - esa12(aa1))/(esa12(aa1+1)-esa12(aa1))
+!The axes of the table saved by DEMviscous are log10(a1/a3) and log10(a2/a3).
+!The table is defined only for a2 <= a1 (it is 0 elsewhere)
 
-!Find nearest a2a3 node
+!Find nearest a2a3 node: second axis, in the last row a2 <= a1 for all the nodes
 aa2 = esanum(2)
-IF(esanum(2) > 1) THEN
-   DO WHILE(esa23(1,aa2) > a2a3); aa2 = aa2 - 1 ; END DO
-END IF
-IF(aa2 < 1) aa2 = 1
-!daa2 = (a2a3 - esa23(aa2))/(esa23(aa2+1)-esa23(aa2))
+DO WHILE(aa2 > 1)
+   IF(esa23(esanum(1),aa2) <= a2a3) EXIT
+   aa2 = aa2 - 1
+END DO
+
+!Find nearest a1a2 node: first axis, not below a1 = a2 
+aa1 = esanum(1)
+DO WHILE(aa1 > 1)
+   IF(esa12(aa1,aa2) <= a1a2) EXIT
+   IF(aa2 > 1 .AND. esa23(aa1-1,aa2) == 0d0) EXIT
+   aa1 = aa1 - 1
+END DO
 
 etavoigt(1,1) = Cij(nn,vv,aa1,aa2,1)   
 etavoigt(2,2) = Cij(nn,vv,aa1,aa2,2)   
