@@ -368,7 +368,7 @@
    END DO; END DO; END DO; END DO
 
    !Compute deviatoric viscous tensor if devmod is active
-   IF(devmod) THEN
+   IF(devmod > 0) THEN
 
       c0dem=Cmat3
       Ctemp=Cinc3
@@ -537,7 +537,7 @@
    END DO; END DO; END DO; END DO
 
    !Compute deviatoric viscous tensor if devmod is active
-   IF(devmod) THEN
+   IF(devmod > 0) THEN
 
       c0dem=Cmat3
       Ctemp=Cinc3

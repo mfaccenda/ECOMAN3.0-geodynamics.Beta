@@ -413,7 +413,7 @@
                    dV(3,2) = ((Ux(yy,3,i1,i2+1,i3)-Ux(yy,3,i1,i2,i3))/(X2(i2+1)-X2(i2)) + &
                               (Ux(yy,3,i1,i2,i3)-Ux(yy,3,i1,i2-1,i3))/(X2(i2)-X2(i2-1)))/2
                 END IF
-                IF (x2periodic .AND. (i2 == 1 .OR. i2 == nx2)) THEN 
+                IF (x2periodic > 0 .AND. (i2 == 1 .OR. i2 == nx2)) THEN 
                    !dVx/dR    
                    dV(1,2) = ((Ux(yy,1,i1,2,i3)-Ux(yy,1,i1,1,i3))/(X2(2)-X2(1)) + &
                               (Ux(yy,1,i1,nx2,i3)-Ux(yy,1,i1,nx2-1,i3))/(X2(nx2)-X2(nx2-1)))/2

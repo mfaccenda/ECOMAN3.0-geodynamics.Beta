@@ -3,10 +3,10 @@
 rm -f *.mod
 rm -rf objects/
 
-# Intel compiler. -xcore-avx512 -qopt-zmm-usage=high: CPUs with AVX-512 (use -xHost on other CPUs)
-FFLAGS="-O3 -xcore-avx512 -qopt-zmm-usage=high -qopenmp"
-# GNU compiler:
-#FFLAGS="-O3 -march=native -mprefer-vector-width=512 -ffast-math -fopenmp -ffree-line-length-none -fallow-argument-mismatch -fdec-format-defaults"
+# Default flags: Intel compiler and Intel CPU with AVX-512. For the GNU compiler or other CPUs (e.g., AMD),
+# set FFLAGS before running this script, e.g.,
+# export FFLAGS="-O3 -march=core-avx2 -qopenmp" (Intel compiler, CPUs without AVX-512). Never use -x flags on AMD CPUs
+FFLAGS=${FFLAGS:-"-O3 -xcore-avx512 -qopt-zmm-usage=high -qopenmp"}
 
 # Precision and storage of the fabrics:
 #    fabric_kind_sp.f90: single precision, 12 bytes per crystal (default)

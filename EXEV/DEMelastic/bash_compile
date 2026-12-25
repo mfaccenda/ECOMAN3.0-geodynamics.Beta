@@ -1,6 +1,10 @@
 #!/bin/bash
 
-h5pfc -O3 -qopenmp -o demelastic     \
+# Default flags: Intel compiler. For the GNU compiler set FFLAGS before running this script, e.g.,
+# export FFLAGS="-O3 -march=native -ffast-math -fno-finite-math-only -fopenmp -ffree-line-length-none -fallow-argument-mismatch -fdec-format-defaults"
+FFLAGS=${FFLAGS:-"-O3 -qopenmp"}
+
+h5pfc $FFLAGS -o demelastic     \
     DEMelastic.f90    		     \
     ../../shared_funct/readfunct.f90 \
     ../../shared_funct/inverse.f90

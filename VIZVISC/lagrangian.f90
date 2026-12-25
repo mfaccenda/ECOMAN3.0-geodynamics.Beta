@@ -213,7 +213,7 @@ END IF
    CALL loadsave_double(0,2,file_id,dum_int(1:2),H5T_NATIVE_DOUBLE,mxyz,'xyz',1)
 
    !Save rocktype
-   IF(rocktypemod) THEN
+   IF(rocktypemod .NE. 0) THEN
       print *,'Save rocktype'
       print * 
       ALLOCATE(rt1(ln_fse_num))

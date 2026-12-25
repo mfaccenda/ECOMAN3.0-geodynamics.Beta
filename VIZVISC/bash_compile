@@ -1,16 +1,19 @@
 #!/bin/bash
 
-h5pfc -qopenmp -o vizvisc    \
+# Default flags: Intel compiler. For the GNU compiler set FFLAGS before running this script, e.g.,
+# export FFLAGS="-O3 -march=native -ffast-math -fno-finite-math-only -fopenmp -ffree-line-length-none -fallow-argument-mismatch -fdec-format-defaults"
+FFLAGS=${FFLAGS:-"-qopenmp"}
+
+h5pfc $FFLAGS -o vizvisc    \
 	module.f90           \
+	../EXEV/moduledem.f90 \
 	VIZVISC.f90	     \
 	read_input_file.f90  \
 	lagrangian.f90       \
 	eulerian.f90 	     \
 	loaddem.f90          \
-	../EXEV/moduledem.f90 \
 	../EXEV/viscoustensor.f90 \
     	../shared_funct/readfunct.f90 \
-	../shared_funct/rotmat.f90 \
 	../shared_funct/dsyevc3.f \
         ../shared_funct/dsyevh3.f \
 	../shared_funct/dsyevq3.f \

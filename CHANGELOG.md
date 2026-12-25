@@ -56,6 +56,11 @@ SPO models (`EXEV/spo.f90`, used by `D_REX_S` and `VIZTOMO`):
 
 `VIZTOMO`: the elastic tensor assigned to the empty nodes of the Eulerian grid is in GPa (it was in Pa). Vp and Vs of these nodes were 31623 times too large, and `dVp`, `dVs` were wrong in all nodes at the same depth
 
+Compilation: all programs compile with the Intel and GNU compilers, on Intel and AMD CPUs
+   - the flags can be set with the environment variable `FFLAGS` before running `bash_compile`; the default flags have not changed
+   - `VIZTOMO`, `VIZVISC`, `DEMviscous`: integer switches are compared with 0 in the IF conditions (needed by GNU)
+   - `VIZVISC`: corrected list of files in `bash_compile` (it did not compile)
+
 File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangian`, `3Dfse`, `azianis` and `psitomo` files has 5 digits in all programs (before, `D_REX_M` used 5 digits, `VIZTOMO`, `VIZVISC` and the cookbooks used 4). `cookbooks/rename_vtp_files.sh` renames existing `vtp` files
 
 - `D_REX_S`, `D_REX_M`:

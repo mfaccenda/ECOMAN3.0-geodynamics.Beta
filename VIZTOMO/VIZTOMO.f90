@@ -356,7 +356,7 @@ END SUBROUTINE read_infos
 
    !Check if Rho, Cij are available
    CALL h5lexists_f(group_id, 'rho', link_exists,error)
-   IF(link_exists == .TRUE.) THEN
+   IF(link_exists) THEN
       fsemod = 0
       WRITE(*,"(a,i5)")  ,' fsemod :      ',fsemod
    ELSE
@@ -377,7 +377,7 @@ END SUBROUTINE read_infos
 
    !Check if P,T conditions available
    CALL h5lexists_f(group_id, 'mtk', link_exists,error)
-   IF(link_exists == .TRUE.) THEN
+   IF(link_exists) THEN
       ptmod = 1
       WRITE(*,"(a,i5,a)"),' ptmod :       ',ptmod,' --> P-T conditions available from Thermo-Mechanical model'
    ELSE
