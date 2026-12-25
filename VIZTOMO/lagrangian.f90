@@ -80,6 +80,7 @@
    DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: phix0,phiy0,phiz0,phiz1
    ! spherical to cartesian coordinates arrays
    
+   DOUBLE PRECISION :: PwaveMod,SwaveMod
    LOGICAL :: rundem
    DOUBLE PRECISION, DIMENSION(6,6) :: Cstilwe
    DOUBLE PRECISION, DIMENSION(1000,6,6) :: Cdem
@@ -202,9 +203,23 @@ IF(spomod > 0) THEN
    write(*,'(a,i0)'),' Number of threads = ',nt
    print *,' '
 
-   !!! Reset all elastic tensors to check only the effect of SPO 
-   !!! for grain-scale or rock-scale layering
-   IF(spomod == 1 .and. ptmod > 0 .and. (spograinmod > 0 .and. sporockmod > 0)) Sav = 0d0
+   !!! Remove the LPO from all elastic tensors to check only the effect of SPO 
+   !!! for grain-scale or rock-scale layering. The isotropic part is kept because
+   !!! aggregates with Sav = 0 are skipped when interpolating to the Eulerian grid,
+   !!! which would leave empty nodes where the aggregates are not deformed
+   IF(spomod == 1 .AND. ptmod > 0 .AND. (spograinmod > 0 .OR. sporockmod > 0)) THEN
+      !$omp parallel do private(PwaveMod,SwaveMod)
+      DO m = 1,marknum
+         IF(Sav(1,1,m) > 0d0) THEN
+            CALL PSwavemod(Sav(:,:,m),PwaveMod,SwaveMod)
+            Sav(:,:,m)     = 0d0
+            Sav(1:3,1:3,m) = PwaveMod - 2d0*SwaveMod
+            Sav(1,1,m) = PwaveMod ; Sav(2,2,m) = PwaveMod ; Sav(3,3,m) = PwaveMod
+            Sav(4,4,m) = SwaveMod ; Sav(5,5,m) = SwaveMod ; Sav(6,6,m) = SwaveMod
+         END IF
+      END DO
+      !$omp end parallel do
+   END IF
 
    !Load velocity field and compute Dij 
    IF(spomod > 1) THEN
@@ -519,6 +534,8 @@ END IF
 IF(vpmaxmod .NE. 0 .or. dvsmaxmod .NE. 0) THEN  
    
    ALLOCATE(vpmax(3,ln_fse_num),dvsmax(3,ln_fse_num))
+   !Remain 0 for rocktype 3, for which they are not computed
+   vpmax = 0d0 ; dvsmax = 0d0
 
    degstp=5 !!! step in degrees
    nxy=360/degstp

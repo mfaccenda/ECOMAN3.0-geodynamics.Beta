@@ -50,6 +50,9 @@ SPO models (`EXEV/spo.f90`, used by `D_REX_S` and `VIZTOMO`):
    - STILWE at grain scale: the density is no longer summed over the whole P-T grid
    - STILWE at rock scale: Vp and Vs were exchanged
    - `VIZTOMO`: `mx3` in `SPO/Cijkl*.h5` was a copy of `mx2`
+   - `VIZTOMO`, STILWE with moduli from the databases: the LPO is now removed from the aggregates that are not sufficiently deformed (`ln_fse < ln_fse_min`), as stated in the output message. Their elastic tensor is reduced to its isotropic part. The condition was never true before
+
+`VIZTOMO`: `vpmax` and `dvsmax` are 0 for rock type 3, for which they are not computed (they contained random values)
 
 File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangian`, `3Dfse`, `azianis` and `psitomo` files has 5 digits in all programs (before, `D_REX_M` used 5 digits, `VIZTOMO`, `VIZVISC` and the cookbooks used 4). `cookbooks/rename_vtp_files.sh` renames existing `vtp` files
 
