@@ -61,6 +61,8 @@ Compilation: all programs compile with the Intel and GNU compilers, on Intel and
    - `VIZTOMO`, `VIZVISC`, `DEMviscous`: integer switches are compared with 0 in the IF conditions (needed by GNU)
    - `VIZVISC`: corrected list of files in `bash_compile` (it did not compile)
 
+`VIZVISC`: the viscosity contrasts of the DEM database are read with the name used by `DEMviscous` (`etacontr`). Before, they were not read and the largest contrast of the database was used, whatever the value of `etac`
+
 File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangian`, `3Dfse`, `azianis` and `psitomo` files has 5 digits in all programs (before, `D_REX_M` used 5 digits, `VIZTOMO`, `VIZVISC` and the cookbooks used 4). `cookbooks/rename_vtp_files.sh` renames existing `vtp` files
 
 - `D_REX_S`, `D_REX_M`:
