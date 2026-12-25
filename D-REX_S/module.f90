@@ -113,13 +113,16 @@
 
 !!! SPO parameters
 
-   INTEGER :: texmod,drexlpoinitmod,spomod,ptmod,eosmod,meltspomod,spograinmod,sporockmod,numminermax,numminer(5),rocknum=5,marknum,fsemod=0
+   INTEGER :: texmod,drexlpoinitmod,spomod,ptmod,eosmod,meltspomod,spograinmod,sporockmod,numminer(5),rocknum=5,marknum,fsemod=0
    CHARACTER(500) :: meltfilename
    DOUBLE PRECISION :: volfractrock(5),ro_back,ro_incl,phi_spo
    DOUBLE PRECISION :: x10size,x20size,X1n(1),X2n(1)
-   INTEGER :: thetanum,phinum
-   DOUBLE PRECISION :: Vstp,Vmax,stp,esa(3)
-   DOUBLE PRECISION, DIMENSION (:), ALLOCATABLE :: thetaspo,phispo,meltmark 
+   INTEGER :: ndem !! number of directions for the DEM model
+   DOUBLE PRECISION :: Vstp,Vmax,esa(3)
+   DOUBLE PRECISION, DIMENSION (:), ALLOCATABLE :: meltmark 
+   DOUBLE PRECISION, DIMENSION(:,:), ALLOCATABLE :: demx,demw
+   ! demx = products of the components of the DEM directions: xx,yy,zz,yz,xz,xy
+   ! demw = the same products multiplied by the normalised weight of the direction
    DOUBLE PRECISION, DIMENSION(3,3) :: kron ! tensor of indices to form Cijkl from Sij
    DOUBLE PRECISION, DIMENSION(6,6) :: Cback,Cinc
    DOUBLE PRECISION, DIMENSION(3,3,3,3) :: Is,Id 
@@ -130,8 +133,6 @@
 !!! Density,Vp,Vs thermodynamic databases
    
    INTEGER :: tnum,pnum
-   DOUBLE PRECISION, DIMENSION(:,:,:), ALLOCATABLE :: rhorock,vsrock,vprock,srock
-   DOUBLE PRECISION, DIMENSION(:,:,:,:), ALLOCATABLE :: rhominer,vsminer,vpminer,volfractminer
    !HeFESTo
       
    INTEGER :: tknum,pbnum,ptnum

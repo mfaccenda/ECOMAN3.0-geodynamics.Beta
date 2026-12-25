@@ -49,6 +49,7 @@
    SUBROUTINE lagrangian_output(dt_str5,cijkl_dir,output_dir)
 
    USE comvar
+   USE voigt21
    USE omp_lib
    USE hdf5   
 
@@ -70,19 +71,16 @@
    
    DOUBLE PRECISION :: vp_anis,dvs_anis
    DOUBLE PRECISION, DIMENSION(3) :: evals,vpvect,dvsvect,acsavg,c2
-   DOUBLE PRECISION, DIMENSION(3,3) :: evects,acsV,cV
+   DOUBLE PRECISION, DIMENSION(3,3) :: evects,cV
 
    DOUBLE PRECISION :: phi1,theta,phi2,phi,dm,Vmaxm,a0,w3,e3,vortnum
    DOUBLE PRECISION :: pphi1,ttheta,pphi2,lr,cr
    DOUBLE PRECISION, DIMENSION(3,3) :: acs,acs1,Rotm1,lrot
    ! eulerian angles
 
-   DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: phix0,phiy0,phiz0,phiz1
-   ! spherical to cartesian coordinates arrays
-   
    DOUBLE PRECISION :: PwaveMod,SwaveMod
    LOGICAL :: rundem
-   DOUBLE PRECISION, DIMENSION(6,6) :: Cstilwe
+   DOUBLE PRECISION, DIMENSION(6,6) :: Cstilwe,C
    DOUBLE PRECISION, DIMENSION(1000,6,6) :: Cdem
 
    CHARACTER (500) :: filename,filenamexmf,filenamecijkl,command
@@ -102,7 +100,7 @@
 !!! Select aggregates with sufficient deformation
    ln_fse_num = 0
    DO m = 1,marknum
-      IF(ln_fse(m)>=ln_fse_min .AND. Sav(1,1,m) > 0) THEN 
+      IF(ln_fse(m)>=ln_fse_min .AND. Sav(v11,m) > 0) THEN 
       IF(mx1(m) >= n1first .AND. mx1(m) <= n1last) THEN
       IF(mx2(m) >= n2first .AND. mx2(m) <= n2last) THEN
       IF(mx3(m) >= n3first .AND. mx3(m) <= n3last) THEN
@@ -115,7 +113,7 @@
 
    ln_fse_num = 0
    DO m = 1,marknum
-      IF(ln_fse(m)>=ln_fse_min .AND. Sav(1,1,m) > 0) THEN
+      IF(ln_fse(m)>=ln_fse_min .AND. Sav(v11,m) > 0) THEN
       IF(mx1(m) >= n1first .AND. mx1(m) <= n1last) THEN
       IF(mx2(m) >= n2first .AND. mx2(m) <= n2last) THEN
       IF(mx3(m) >= n3first .AND. mx3(m) <= n3last) THEN
@@ -210,12 +208,9 @@ IF(spomod > 0) THEN
    IF(spomod == 1 .AND. ptmod > 0 .AND. (spograinmod > 0 .OR. sporockmod > 0)) THEN
       !$omp parallel do private(PwaveMod,SwaveMod)
       DO m = 1,marknum
-         IF(Sav(1,1,m) > 0d0) THEN
-            CALL PSwavemod(Sav(:,:,m),PwaveMod,SwaveMod)
-            Sav(:,:,m)     = 0d0
-            Sav(1:3,1:3,m) = PwaveMod - 2d0*SwaveMod
-            Sav(1,1,m) = PwaveMod ; Sav(2,2,m) = PwaveMod ; Sav(3,3,m) = PwaveMod
-            Sav(4,4,m) = SwaveMod ; Sav(5,5,m) = SwaveMod ; Sav(6,6,m) = SwaveMod
+         IF(Sav(v11,m) > 0d0) THEN
+            CALL PSwavemod(Sav(:,m),PwaveMod,SwaveMod)
+            CALL iso21(PwaveMod,SwaveMod,Sav(:,m))
          END IF
       END DO
       !$omp end parallel do
@@ -235,16 +230,19 @@ IF(spomod > 0) THEN
 
    !!! SPO from constant tensors defined in spo_input.dat
    IF(spomod == 1 .AND. ptmod == 0) CALL stilwe(1,mtk(1),mpgpa(1),Cstilwe) 
-   IF(spomod == 2) CALL DEM(1,Vmax,Cdem) 
+   IF(spomod == 2) CALL DEM(Cback,Vmax,Cdem) 
 
    !$omp parallel & 
-   !$omp shared(idx,Sav,meltmark,Rotm,rho,mx1,mx2,mx3,mYY,Ui,Ux,Dij,e,l,epsnot) &
-   !$omp private(i,j,m,tid,i1,i2,i3,ti,dm,Vmaxm,phi1,theta,phi2,acs,pphi1,ttheta,pphi2,acs1,Rotm1,evects,evals,c2,lrot,w3,a0,Cdem,rundem) &    
+   !$omp shared(idx,Sav,Cback,meltmark,Rotm,rho,mx1,mx2,mx3,mYY,Ui,Ux,Dij,e,l,epsnot) &
+   !$omp private(i,j,m,C,tid,i1,i2,i3,ti,dm,Vmaxm,phi1,theta,phi2,acs,pphi1,ttheta,pphi2,acs1,Rotm1,evects,evals,c2,lrot,w3,a0,Cdem,rundem) &    
    !$omp firstprivate(ln_fse_num,spomod,ptmod,meltspomod,spograinmod,sporockmod,dimensions,Vstp,Cstilwe,phi_spo,ro_back,ro_incl)
    !$omp do schedule(guided,8)
    DO m = 1,ln_fse_num
       
       i = idx(m)  
+
+      !Elastic tensor as 6x6 matrix
+      CALL unpack21(Sav(:,i),C)
 
       !Assign constant tensors defined in spo_input.dat
       !STILWE (Backus, 1962, JGR)
@@ -252,13 +250,13 @@ IF(spomod > 0) THEN
 
          IF(ptmod == 0) THEN
         
-            Sav(:,:,i) = Cstilwe 
+            C = Cstilwe 
 
          !Use elastic tensor f(P,T) taken from HeFESTo
          !STILWE (Backus, 1962, JGR)
          ELSEIF(ptmod > 0 .AND. (spograinmod > 0 .OR. sporockmod > 0)) THEN
    
-            CALL stilwe(i,mtk(i),mpgpa(i),Sav(:,:,i)) 
+            CALL stilwe(i,mtk(i),mpgpa(i),C) 
  
          END IF
 
@@ -274,7 +272,7 @@ IF(spomod > 0) THEN
          theta = acos(Rotm1(3,1)) !Angle of FSE min semiaxis with x3 axis
          phi2  = atan2(Rotm1(3,3),Rotm1(3,2))
          CALL rotmatrixZXZ(phi1,theta,phi2,acs) !Find rot. matrix
-         CALL rotvoigt(Sav(:,:,i),acs,Sav(:,:,i)) !Rotate
+         CALL rotvoigt(C,acs,C) !Rotate
 
       END IF
 
@@ -338,12 +336,12 @@ IF(spomod > 0) THEN
          !First rotate backward the matrix fabric as inclusions are assumed to
          !be initially coaxial to the X-Y-Z axes
          CALL rotmatrixZXZ(phi1,theta,phi2,acs)
-         CALL rotvoigt(Sav(:,:,i),TRANSPOSE(acs),Sav(:,:,i)) !Reverse rotation with transpose rot. matrix
+         CALL rotvoigt(C,TRANSPOSE(acs),C) !Reverse rotation with transpose rot. matrix
 
          !Now rotate around Y axis if phi_spo different from 0
          IF(phi_spo /= 0) THEN
             CALL rotmatrixZYZ(0d0,a0,0d0,acs1)
-            CALL rotvoigt(Sav(:,:,i),TRANSPOSE(acs1),Sav(:,:,i)) !Reverse rotation with transpose rot. matrix
+            CALL rotvoigt(C,TRANSPOSE(acs1),C) !Reverse rotation with transpose rot. matrix
          END IF
 
          !Assign constant tensors defined in spo_input.dat
@@ -354,13 +352,13 @@ IF(spomod > 0) THEN
             IF(meltmark(i) > 0) THEN
                j = FLOOR(meltmark(i)/Vstp) + 1
                dm = (meltmark(i) - Vstp*(j-1))/Vstp
-               Sav(:,:,i) = Cdem(j,:,:)*(1-dm) + Cdem(j+1,:,:)*dm 
+               C = Cdem(j,:,:)*(1-dm) + Cdem(j+1,:,:)*dm 
                rho(i) = ro_back*(1.0-meltmark(i)) + ro_incl*meltmark(i)
             END IF
          !Find DEM elastic tensor with constant porosity = Vmax
          ELSE
             j = INT(Vmax/Vstp) + 1
-            Sav(:,:,i) = Cdem(j,:,:)
+            C = Cdem(j,:,:)
             rho(i) = ro_back*(1.0-Vmax) + ro_incl*Vmax
          END IF
 
@@ -372,16 +370,16 @@ IF(spomod > 0) THEN
                IF(meltmark(i) >= Vstp) THEN
                j = FLOOR(meltmark(i)/Vstp) + 1
                Vmaxm = j*Vstp !Set porosity
-               CALL DEM(i,Vmaxm,Cdem)
+               CALL DEM(C,Vmaxm,Cdem)
                dm = (meltmark(i) - Vstp*(j-1))/Vstp
-               Sav(:,:,i) = Cdem(j,:,:)*(1.0-dm) + Cdem(j+1,:,:)*dm 
+               C = Cdem(j,:,:)*(1.0-dm) + Cdem(j+1,:,:)*dm 
                rho(i) = rho(i)*(1.0-meltmark(i)) + ro_incl*meltmark(i)
                END IF
             !Find DEM elastic tensor with constant porosity = Vmax
             ELSE
-               CALL DEM(i,Vmax,Cdem)
+               CALL DEM(C,Vmax,Cdem)
                j = INT(Vmax/Vstp) + 1
-               Sav(:,:,i) = Cdem(j,:,:)
+               C = Cdem(j,:,:)
                rho(i) = rho(i)*(1.0-Vmax) + ro_incl*Vmax
             END IF
 
@@ -389,14 +387,16 @@ IF(spomod > 0) THEN
 
 
          IF(phi_spo /= 0) THEN
-            CALL rotvoigt(Sav(:,:,i),acs1,Sav(:,:,i))
+            CALL rotvoigt(C,acs1,C)
          END IF
 
          !Rotate tensor toward Sigma 1
-         CALL rotvoigt(Sav(:,:,i),acs,Sav(:,:,i))
+         CALL rotvoigt(C,acs,C)
 
       END IF
    
+      CALL pack21(C,Sav(:,i))
+
    END DO
    !$omp end do
    !$omp end parallel
@@ -427,42 +427,11 @@ IF(spomod > 0) THEN
    if(yinyang == 2) CALL loadsave_double(0,1,group_id,marknum,H5T_NATIVE_INTEGER,mYY,'mYY',1)
    CALL loadsave_double(0,1,group_id,marknum,H5T_NATIVE_DOUBLE,rho,'rho',1)
 
-   ALLOCATE(X1save(21,marknum))
-   X1save  = 0d0 
-
-   DO m = 1, marknum    
-      !Calculate T,P
-
-      !Save elastic tensor: only 21 elastic moduli
-      X1save(1,m)  = Sav(1,1,m)
-      X1save(2,m)  = Sav(2,2,m)
-      X1save(3,m)  = Sav(3,3,m)
-      X1save(4,m)  = Sav(2,3,m)
-      X1save(5,m)  = Sav(1,3,m)
-      X1save(6,m)  = Sav(1,2,m)
-      X1save(7,m)  = Sav(4,4,m)
-      X1save(8,m)  = Sav(5,5,m)
-      X1save(9,m)  = Sav(6,6,m)
-      X1save(10,m) = Sav(1,4,m)
-      X1save(11,m) = Sav(2,5,m)
-      X1save(12,m) = Sav(3,6,m)
-      X1save(13,m) = Sav(3,4,m)
-      X1save(14,m) = Sav(1,5,m)
-      X1save(15,m) = Sav(2,6,m)
-      X1save(16,m) = Sav(2,4,m)
-      X1save(17,m) = Sav(3,5,m)
-      X1save(18,m) = Sav(1,6,m)
-      X1save(19,m) = Sav(5,6,m)
-      X1save(20,m) = Sav(4,6,m)
-      X1save(21,m) = Sav(4,5,m)
-   END DO
-
    !Sav(GPa)
    nx(1)=21
    nx(2)=marknum
-   CALL loadsave_double(0,2,group_id,nx(1:2),H5T_NATIVE_DOUBLE,X1save,'Sav',1)
+   CALL loadsave_double(0,2,group_id,nx(1:2),H5T_NATIVE_DOUBLE,Sav,'Sav',1)
 
-   DEALLOCATE(X1save)
    !The Eulerian grid is loaded only when spomod > 1
    IF(ALLOCATED(X1)) DEALLOCATE(X1,X2,X3)
 
@@ -503,7 +472,7 @@ IF(TIaxismod .NE. 0) THEN
    !$omp parallel & 
    !$omp shared(rocktype,ln_fse,Sav,phi_a,perc_a,phi_a0,idx) &
    !$omp shared(perc_anis,perc_hexa,perc_tetra,perc_ortho,perc_mono,perc_tri) &
-   !$omp private(m,i) &    
+   !$omp private(m,i,C) &    
    !$omp firstprivate(ln_fse_num)
    !$omp do schedule(guided,8)
    DO m = 1,ln_fse_num
@@ -512,7 +481,8 @@ IF(TIaxismod .NE. 0) THEN
       !!! Percentage of anisotropy and orientation of axis of hexagonal symmetry
       !No hexagonal anisotropy for lower transition zones
       IF(rocktype(i) .NE. 3 ) THEN
-         CALL DECSYM(Sav(:,:,i),rocktype(i),perc_a(m),phi_a(m,:),i,perc_anis(m),perc_hexa(m),perc_tetra(m),perc_ortho(m),perc_mono(m),perc_tri(m))
+         CALL unpack21(Sav(:,i),C)
+         CALL DECSYM(C,rocktype(i),perc_a(m),phi_a(m,:),i,perc_anis(m),perc_hexa(m),perc_tetra(m),perc_ortho(m),perc_mono(m),perc_tri(m))
          !anis_x
          phi_a0(1,m) = perc_a(m)*phi_a(m,1)
          !anis_y
@@ -537,36 +507,12 @@ IF(vpmaxmod .NE. 0 .or. dvsmaxmod .NE. 0) THEN
    !Remain 0 for rocktype 3, for which they are not computed
    vpmax = 0d0 ; dvsmax = 0d0
 
-   degstp=5 !!! step in degrees
-   nxy=360/degstp
-   nz=90/degstp + 1
+   !!! Propagation directions
+   CALL setdirections
 
-   ALLOCATE(phix0(nxy),phiy0(nxy),phiz0(nz),phiz1(nz))
-   ALLOCATE(phix(nz,nxy),phiy(nz,nxy),phiz(nz,nxy))
-
-   DO i = 1 , nz
-      phi = degstp*(i-1)*deg2rad
-      phiz0(i) = cos(phi);
-      phiz1(i) = sin(phi);
-   END DO
-
-   DO i = 1 , nxy
-      phi = degstp*(i-1)*deg2rad
-      phix0(i) = cos(phi);
-      phiy0(i) = sin(phi);
-   END DO
-
-   DO i = 1 , nz
-      DO j = 1 , nxy
-      phix(i,j) = phix0(j) * phiz1(i)
-      phiy(i,j) = phiy0(j) * phiz1(i)
-      phiz(i,j) = phiz0(i)
-      END DO
-   END DO
-
-   DEALLOCATE(phix0,phiy0,phiz0,phiz1)
 !!! Save only if enough strain rate (otherwise anisotropy data may be wrong)
 !!! ln_fse = 0.5 it is enough to overprint any preexisting fabric (Ribe, 1992, JGR; Becker, 2006, EPSL) 
+   !$omp parallel do schedule(guided,8) private(m,i,vp_anis,vpvect,dvs_anis,dvsvect)
    DO m = 1,ln_fse_num
       
       i=idx(m)
@@ -591,6 +537,7 @@ IF(vpmaxmod .NE. 0 .or. dvsmaxmod .NE. 0) THEN
       END IF
          
    END DO
+   !$omp end parallel do
 
 END IF
 
@@ -605,6 +552,7 @@ END IF
 
    ALLOCATE(mxyz(3,ln_fse_num))
   
+   !$omp parallel do private(m,i,lr,cr)
    DO m = 1,ln_fse_num
       i=idx(m)
       IF(cartspher==1) THEN
@@ -624,6 +572,7 @@ END IF
          END IF    
       END IF
    END DO
+   !$omp end parallel do
 
    dum_int(1)=3
    dum_int(2)=ln_fse_num
@@ -672,14 +621,14 @@ END IF
       print * 
       CALL loadsave_double(0,2,file_id,dum_int(1:2),H5T_NATIVE_DOUBLE,vpmax,'vpmax',1)
       DEALLOCATE(vpmax)
-      DEALLOCATE(phix,phiy,phiz)
+      DEALLOCATE(dirn,dirp)
    END IF
    IF(dvsmaxmod .NE. 0) THEN
       print *,'Save dVs max direction'
       print * 
       CALL loadsave_double(0,2,file_id,dum_int(1:2),H5T_NATIVE_DOUBLE,dvsmax,'dvsmax',1)
       DEALLOCATE(dvsmax)
-      IF(vpmaxmod .EQ. 0) DEALLOCATE(phix,phiy,phiz)
+      IF(vpmaxmod .EQ. 0) DEALLOCATE(dirn,dirp)
    END IF
 
    !Terminate access to the file.
@@ -775,35 +724,6 @@ END IF
    print *,'Save 3D FSE'
    print * 
 
-   !$omp parallel &
-   !$omp shared(rocktype,Fij,Rotm,amin,amed,amax) &
-   !$omp private(m,cV,acsV) &    
-   !$omp firstprivate(marknum)
-   !$omp do schedule(guided,8)
-   DO m = 1,marknum
-
-      IF(rocktype(m) < 10) THEN
-      IF(mx1(m) >= n1first .AND. mx1(m) <= n1last) THEN
-      IF(mx2(m) >= n2first .AND. mx2(m) <= n2last) THEN
-      IF(mx3(m) >= n3first .AND. mx3(m) <= n3last) THEN
-
-      cV(1,1)= amax(m) ; cV(2,2) = amed(m) ; cV(3,3) = amin(m)
-      
-      acsV(:,1) = Rotm(:,3,m)
-      acsV(:,2) = Rotm(:,2,m)
-      acsV(:,3) = Rotm(:,1,m)
-
-      !Given a matrix A, the eigenvalues and eigenvectors are found
-      !such that V*acsV = acsV*cV, and since acsV' = inv(acsV), V = acsV * cV * acsV'
-      !Calculate the left stretch tensor V
-      Fij(:,:,m) = MATMUL(MATMUL(acsV , cV),TRANSPOSE(acsV))
-
-      END IF;END IF;END IF;END IF
-
-   END DO
-!$omp end do
-!$omp end parallel
-
    !!! Write infos in hdf5 format
    filename = str2//'3Dfse'//dt_str5//'.h5'
 
@@ -842,9 +762,15 @@ END IF
             mxyz(3,i)=mx2(m)*cos(mx3(m))      
          END IF
       END IF
-      LS(1,i) = Fij(1,1,m) ; LS(2,i) = Fij(1,2,m) ; LS(3,i) = Fij(1,3,m) 
-      LS(4,i) = Fij(2,1,m) ; LS(5,i) = Fij(2,2,m) ; LS(6,i) = Fij(2,3,m) 
-      LS(7,i) = Fij(3,1,m) ; LS(8,i) = Fij(3,2,m) ; LS(9,i) = Fij(3,3,m) 
+
+      !Given a matrix A, the eigenvalues and eigenvectors are found
+      !such that V*acsV = acsV*cV, and since acsV' = inv(acsV), V = acsV * cV * acsV'
+      !Calculate the left stretch tensor V (symmetric)
+      DO j2 = 1,3 ; DO j1 = 1,3
+         cV(j1,j2) = Rotm(j1,3,m)*amax(m)*Rotm(j2,3,m) + Rotm(j1,2,m)*amed(m)*Rotm(j2,2,m) + &
+                     Rotm(j1,1,m)*amin(m)*Rotm(j2,1,m)
+      END DO ; END DO
+      LS(1:3,i) = cV(1,:) ; LS(4:6,i) = cV(2,:) ; LS(7:9,i) = cV(3,:)
       rt1(i)  = rocktype(m) 
 
       END IF;END IF;END IF;END IF
@@ -1066,98 +992,133 @@ END IF
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE MAX_VP_DVS(m,vp_anis,vpvect,vs_anis,dvsvect)
+   SUBROUTINE setdirections
+
+   !Propagation directions in the upper hemisphere, every 5 degrees.
+   !The equivalent ones are taken once: the vertical direction, and opposite
+   !directions in the horizontal plane
 
    USE comvar
-   USE omp_lib
 
    IMPLICIT NONE
-  
-   DOUBLE PRECISION c(3,3,3,3),n(3),mtens(3,3),evals(3),evects(3,3),vpvect(3),dvsvect(3)
-   DOUBLE PRECISION vpmax,vpmin,vp_anis,dvsmax,vs_anis,vp,vsmax,vsmin,dvs
-   INTEGER i,j,k,ll,a,b,p,nrot,m
-    
-   !Convert 6x6 to 3x3x3x3
-   CALL TENS4(Sav(:,:,m),c)
-   
-   vpmax = -1d0 ; vpmin = 1d30 ; dvsmax = -1d0
-   vpvect = 0d0 ; dvsvect = 0d0
- 
-   DO a = 1 , nz
-   DO b = 1 , nxy
-       
-   !Direction of p wave incidence
-   n(1)=phix(a,b);
-   n(2)=phiy(a,b);
-   n(3)=phiz(a,b);
 
-   !Christoffel tensor
-   mtens = 0d0
-   DO i = 1 , 3
-      DO j = 1 , 3
-         DO k = 1 , 3
-            DO ll = 1 , 3
-               mtens(i,k) = mtens(i,k) + c(i,j,k,ll)*n(j)*n(ll)
-            END DO
-         END DO
+   INTEGER, PARAMETER :: degstp = 5 !!! step in degrees
+   INTEGER :: i,j,nxy,nxyi,nz
+   DOUBLE PRECISION :: phi,theta
+
+   nxy=360/degstp
+   nz=90/degstp + 1
+   ndir = 1 + (nz-2)*nxy + nxy/2
+
+   ALLOCATE(dirn(ndir,3),dirp(ndir,6))
+
+   ndir = 0
+   DO i = 1 , nz
+      nxyi = nxy
+      IF(i == 1)  nxyi = 1
+      IF(i == nz) nxyi = nxy/2
+      theta = degstp*(i-1)*deg2rad
+      DO j = 1 , nxyi
+         phi = degstp*(j-1)*deg2rad
+         ndir = ndir + 1
+         dirn(ndir,1) = cos(phi)*sin(theta)
+         dirn(ndir,2) = sin(phi)*sin(theta)
+         dirn(ndir,3) = cos(theta)
       END DO
    END DO
 
-   !Find 3 wave moduli
-   CALL DSYEVQ3(mtens,evects,evals)
+   dirp(:,1) = dirn(:,1)*dirn(:,1)
+   dirp(:,2) = dirn(:,2)*dirn(:,2)
+   dirp(:,3) = dirn(:,3)*dirn(:,3)
+   dirp(:,4) = dirn(:,2)*dirn(:,3)
+   dirp(:,5) = dirn(:,1)*dirn(:,3)
+   dirp(:,6) = dirn(:,1)*dirn(:,2)
 
-   !Vp has largest eigenvalue 
-   vp = 0.d0 ; p = 1
-   DO i = 1 , 3
-      IF (evals(i) .GT. vp) THEN
-         vp = evals(i)
-         p = i
-      END IF
+   END SUBROUTINE setdirections
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Directions of maximum Vp and dVs, and percentages of anisotropy        !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE MAX_VP_DVS(m,vp_anis,vpvect,vs_anis,dvsvect)
+
+   USE comvar
+   USE voigt21
+
+   IMPLICIT NONE
+  
+   DOUBLE PRECISION, PARAMETER :: sqrt3 = 1.7320508075688772d0
+   DOUBLE PRECISION :: vp_anis,vpvect(3),vs_anis,dvsvect(3)
+   DOUBLE PRECISION :: vpmod(ndir),dvs(ndir) !P-wave modulus and Vs1-Vs2 (not scaled by the density)
+   DOUBLE PRECISION :: mtens(3,3),evals(3),evects(3,3),vpmax,vpmin,vsmax,vsmin
+   DOUBLE PRECISION :: s1,s2,s3,s4,s5,s6,s7,s8,s9,g1,g2,g3,g4,g5,g6,q,p,r,t
+   INTEGER :: i,m
+
+   !Sums of moduli in the non-diagonal terms of the Christoffel tensor
+   s1 = Sav(v23,m) + Sav(v44,m) ; s2 = Sav(v36,m) + Sav(v45,m) ; s3 = Sav(v25,m) + Sav(v46,m)
+   s4 = Sav(v13,m) + Sav(v55,m) ; s5 = Sav(v14,m) + Sav(v56,m) ; s6 = Sav(v12,m) + Sav(v66,m)
+ 
+   !$omp simd private(g1,g2,g3,g4,g5,g6,q,p,r,t,s7,s8,s9)
+   DO i = 1 , ndir
+       
+      !Christoffel tensor: 11,22,33,23,13,12
+      g1 = Sav(v11,m)*dirp(i,1) + Sav(v66,m)*dirp(i,2) + Sav(v55,m)*dirp(i,3) + &
+           2d0*(Sav(v56,m)*dirp(i,4) + Sav(v15,m)*dirp(i,5) + Sav(v16,m)*dirp(i,6))
+      g2 = Sav(v66,m)*dirp(i,1) + Sav(v22,m)*dirp(i,2) + Sav(v44,m)*dirp(i,3) + &
+           2d0*(Sav(v24,m)*dirp(i,4) + Sav(v46,m)*dirp(i,5) + Sav(v26,m)*dirp(i,6))
+      g3 = Sav(v55,m)*dirp(i,1) + Sav(v44,m)*dirp(i,2) + Sav(v33,m)*dirp(i,3) + &
+           2d0*(Sav(v34,m)*dirp(i,4) + Sav(v35,m)*dirp(i,5) + Sav(v45,m)*dirp(i,6))
+      g4 = Sav(v56,m)*dirp(i,1) + Sav(v24,m)*dirp(i,2) + Sav(v34,m)*dirp(i,3) + &
+           s1*dirp(i,4) + s2*dirp(i,5) + s3*dirp(i,6)
+      g5 = Sav(v15,m)*dirp(i,1) + Sav(v46,m)*dirp(i,2) + Sav(v35,m)*dirp(i,3) + &
+           s2*dirp(i,4) + s4*dirp(i,5) + s5*dirp(i,6)
+      g6 = Sav(v16,m)*dirp(i,1) + Sav(v26,m)*dirp(i,2) + Sav(v45,m)*dirp(i,3) + &
+           s3*dirp(i,4) + s5*dirp(i,5) + s6*dirp(i,6)
+
+      !Eigenvalues: q + 2*p*cos(alpha + 2*k*pi/3), k = 0,1,2, with cos(3*alpha) = r
+      q  = (g1 + g2 + g3)/3d0
+      g1 = g1 - q ; g2 = g2 - q ; g3 = g3 - q
+      p  = sqrt((g1*g1 + g2*g2 + g3*g3 + 2d0*(g4*g4 + g5*g5 + g6*g6))/6d0)
+      r  = 0.5d0*(g1*(g2*g3 - g4*g4) - g6*(g6*g3 - g4*g5) + g5*(g6*g4 - g2*g5))/max(p*p*p,1d-200)
+      r  = min(1d0,max(-1d0,r))
+
+      !t = cos(alpha) is the largest root of 4t^3 - 3t = r (Newton iterations)
+      t = 0.5d0 + 0.5d0*sqrt(0.5d0*(1d0 + r))
+      t = t - ((4d0*t*t - 3d0)*t - r)/max(12d0*t*t - 3d0,1d-12)
+      t = t - ((4d0*t*t - 3d0)*t - r)/max(12d0*t*t - 3d0,1d-12)
+      t = t - ((4d0*t*t - 3d0)*t - r)/max(12d0*t*t - 3d0,1d-12)
+      t = t - ((4d0*t*t - 3d0)*t - r)/max(12d0*t*t - 3d0,1d-12)
+
+      !P-wave modulus, largest eigenvalue
+      vpmod(i) = q + 2d0*p*t
+
+      !Difference between the velocities of the two S-waves
+      s7 = q - p*t
+      s8 = p*sqrt3*sqrt(max(1d0 - t*t,0d0))
+      s9 = sqrt(max(s7 + s8,0d0)) - sqrt(max(s7 - s8,0d0))
+      dvs(i) = s9
+
    END DO
-   evals(p) = 0d0
 
-   IF(vp .GT. vpmax) THEN
-      vpmax = vp
-      vpvect = n !evects(:,p)
-   END IF
-
-   IF(vp .LT. vpmin) THEN
-      vpmin = vp
-   END IF
-
-   !Vs1
-   vsmax = 0.d0 ; p = 1
-   DO i = 1 , 3
-      IF (evals(i) .GT. vsmax) THEN
-         vsmax = evals(i)
-         p = i
-      END IF
-   END DO
-   evals(p) = 0d0
-
-   !Vs2
-   vsmin = 0.d0
-   DO i = 1 , 3
-      IF (evals(i) .GT. vsmin) THEN
-         vsmin = evals(i)
-      END IF
-   END DO
-   
-   vsmax = sqrt(vsmax/rho(m)*1e+9) 
-   vsmin = sqrt(vsmin/rho(m)*1e+9)
-   dvs = vsmax - vsmin
-
-   IF(dvs .GT. dvsmax) THEN
-      dvsmax = dvs
-      dvsvect = n !evects(:,p)
-      vs_anis = dvs/(vsmax + vsmin)*200
-   END IF
-
-   END DO ; END DO
-
-   !Convert into velocity km/s
-   vpmax = sqrt(vpmax/rho(m)*1e+9)
-   vpmin = sqrt(vpmin/rho(m)*1e+9)
+   !!! Vp: direction of the maximum and percentage of anisotropy
+   i = MAXLOC(vpmod,1)
+   vpvect = dirn(i,:)
+   vpmax = sqrt(vpmod(i)/rho(m)*1d9)
+   vpmin = sqrt(MINVAL(vpmod)/rho(m)*1d9)
    vp_anis = (vpmax - vpmin)/(vpmax + vpmin)*200
+
+   !!! dVs: direction of the maximum. The two S-wave velocities are computed 
+   !!! again there, as the formula above is less precise when they are similar
+   i = MAXLOC(dvs,1)
+   dvsvect = dirn(i,:)
+   CALL christoffel(Sav(:,m),dvsvect,mtens)
+   CALL DSYEVQ3(mtens,evects,evals)
+   evals(MAXLOC(evals,1)) = 0d0
+   i = MAXLOC(evals,1)
+   vsmax = sqrt(max(evals(i),0d0))
+   evals(i) = 0d0
+   vsmin = sqrt(max(MAXVAL(evals),0d0))
+   vs_anis = 0d0
+   IF(vsmax > 0d0) vs_anis = (vsmax - vsmin)/(vsmax + vsmin)*200
 
    END SUBROUTINE MAX_VP_DVS

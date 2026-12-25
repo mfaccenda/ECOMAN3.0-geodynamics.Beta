@@ -316,7 +316,8 @@
          END IF
 
          !DEM (Mainprice, 1997, EPSL)
-         CALL DEM(1,Vmax,Cdem) 
+         IF(spomod == 3) Cback = Sav(:,:,i) !Set matrix Cij
+         CALL DEM(Cback,Vmax,Cdem) 
 
          !Find DEM elastic tensor according to porosity of the geodynamic model
          j = INT(Vmax/Vstp) + 1

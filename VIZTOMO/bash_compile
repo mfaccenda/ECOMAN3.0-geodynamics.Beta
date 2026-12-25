@@ -1,11 +1,14 @@
 #!/bin/bash
 
-# Default flags: Intel compiler. For the GNU compiler set FFLAGS before running this script, e.g.,
+# Default flags: Intel compiler and Intel CPU with AVX-512. For the GNU compiler or other CPUs (e.g., AMD),
+# set FFLAGS before running this script, e.g.,
+# export FFLAGS="-O3 -march=core-avx2 -qopenmp" (Intel compiler, CPUs without AVX-512). Never use -x flags on AMD CPUs
 # export FFLAGS="-O3 -march=native -ffast-math -fno-finite-math-only -fopenmp -ffree-line-length-none -fallow-argument-mismatch -fdec-format-defaults"
-FFLAGS=${FFLAGS:-"-qopenmp"}
+FFLAGS=${FFLAGS:-"-O3 -xcore-avx512 -qopt-zmm-usage=high -qopenmp"}
 
 h5pfc $FFLAGS -o viztomo    \
 	module.f90           \
+	voigt21.f90          \
 	VIZTOMO.f90	     \
 	read_input_file.f90  \
 	lagrangian.f90       \

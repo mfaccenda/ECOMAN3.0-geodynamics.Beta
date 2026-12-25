@@ -103,7 +103,6 @@
       double precision, dimension(3) :: TIAXIS
       double precision, dimension(3,3) :: SCC
       double precision, dimension(6,6) :: CE1
-      double precision, dimension(3,3,3,3) :: EL1
       double precision, dimension(21) :: XEC
       double precision, dimension(5) :: DEV
       double precision :: Diso,Dhexa,Dtetra,Dortho,Dmono,Dtri
@@ -114,13 +113,11 @@
       Diso=0D0 ; Dhexa = 0d0; Dtetra = 0d0; Dortho = 0d0; Dmono = 0d0; Dtri = 0d0
       PI=acos(-1D0)
       CE1=Sav1
-      EL1=0D0
       call FULLSYM6(CE1)
-      call TENS4(CE1,EL1)
       call V21D(CE1,XEC)
       XN=sqrt(dot_product(XEC,XEC))
 
-      call SCCA(SCC,CE1,EL1,XEC,XN,ANIS)
+      call SCCA(SCC,CE1,XEC,XN,ANIS)
       
       call PROJECTI(XEC,DC5)
 
@@ -437,7 +434,7 @@
 !****************************************************************
 !
 
-      subroutine SCCA(SCC,CE1,EL1,XEC,XN,ANIS)
+      subroutine SCCA(SCC,CE1,XEC,XN,ANIS)
 
       use DECMOD
 
@@ -448,12 +445,10 @@
       double precision, dimension(3) :: EGDI,EGVO
       double precision, dimension(3,3) :: DI,VO,VECDI,VECVO
       double precision, dimension(6,6) :: CEC
-      double precision, dimension(3,3,3,3) :: ELC
       double precision, dimension(21) :: XH,XD
       double precision :: SDV,ADV,ADVC,SCN,DEV,K,G
       double precision, dimension(3,3) :: SCC
       double precision, dimension(6,6) :: CE1
-      double precision, dimension(3,3,3,3) :: EL1
       double precision, dimension(21) :: XEC
       double precision :: XN,ANIS
 
@@ -542,15 +537,13 @@
       ! Higher symmetry axis
 
       SCC = transpose(VECDI)
-      ELC = 0D0
       SDV = XN
       do i=1,3
          call PERMUT(i,IHS)
          do i1=1,3
             VECDI(i1,:)=SCC(IHS(i1),:)
          end do
-         call ROT4(EL1,VECDI,ELC)
-         call MAT6(ELC,CEC)
+         call rotvoigt(CE1,VECDI,CEC)
          call V21D(CEC,XEC)
          call PROJECTI(XEC,DEV)
          if (DEV<SDV) then
@@ -567,8 +560,7 @@
 
       ! Rotate in SCCA
 
-      call ROT4(EL1,SCC,ELC)
-      call MAT6(ELC,CEC)
+      call rotvoigt(CE1,SCC,CEC)
       call V21D(CEC,XEC)
 
       return

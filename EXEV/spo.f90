@@ -218,20 +218,8 @@
       Is(ii,jj,kk,ll) = Is(ii,jj,kk,ll) + 0.5*(kron(ii,kk)*kron(jj,ll)+kron(ii,ll)*kron(jj,kk));
    END DO; END DO; END DO; END DO
 
-   !Make spherical grid
-   pi = 3.141592653589793238462643383279
-   stp=pi/100
-   thetanum = INT(pi/stp)+1
-   ALLOCATE(thetaspo(thetanum))
-   DO ii = 1, thetanum
-      thetaspo(ii) = stp*(ii)
-   END DO
-
-   phinum = INT(2*pi/stp)+1
-   ALLOCATE(phispo(phinum))
-   DO ii = 1, phinum
-      phispo(ii) = stp*(ii)
-   END DO
+   !Directions for the DEM model
+   IF(spomod > 1) CALL demdirections
 
    IF(spomod == 1 .AND. ptmod > 0.AND. (spograinmod > 0 .OR. sporockmod > 0)) THEN
 
@@ -245,9 +233,6 @@
 
       numminer(:) = 21
       numminer(2) = 20 !Hartzburgite 
-      numminermax = MAXVAL(numminer)
-      ALLOCATE(rhominer(rocknum,tnum,pnum,numminermax),vsminer(rocknum,tnum,pnum,numminermax),&
-           vpminer(rocknum,tnum,pnum,numminermax),volfractminer(rocknum,tnum,pnum,numminermax))
 
       !!! Load databases for minerals made with HeFESTo (Stixrude & Lithgow-Bertelloni, 2005, 2011, GJI) 
       CALL loadHefestograin
@@ -256,8 +241,6 @@
    
    !!! Rock-scale SPO  
    IF(sporockmod > 0) THEN
-
-      ALLOCATE(rhorock(rocknum,tnum,pnum),vsrock(rocknum,tnum,pnum),vprock(rocknum,tnum,pnum),srock(rocknum,tnum,pnum))
 
       !!! Load databases for minerals made with HeFESTo (Stixrude & Lithgow-Bertelloni, 2005, 2011, GJI) 
       CALL loadHefestorock
@@ -272,15 +255,19 @@
 !!!!!!!!!!!  DEM model !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE DEM(m,Vmaxm,Cdem)              
+   SUBROUTINE DEM(Cmat,Vmaxm,Cdem)              
 
    USE comvar   
 
    IMPLICIT NONE
 
-   INTEGER :: m,ii,jj,kk,ll,cyc,ncyc
+   !Cmat = elastic tensor of the matrix (6x6)
+   !Cdem = elastic tensor of the composite for volume fractions 0, Vstp, 2*Vstp, etc.
+
+   INTEGER :: ii,jj,kk,ll,cyc,ncyc
    DOUBLE PRECISION :: vol_fract,Vmin,Vmaxm
    DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: Vol
+   DOUBLE PRECISION, DIMENSION(6,6) :: Cmat
    DOUBLE PRECISION, DIMENSION(1000,6,6) :: Cdem
    DOUBLE PRECISION, DIMENSION(3,3,3,3) :: c0dem,Cback3,Cinc3,Ctemp,dC1,dC2,dC3,dC4
 
@@ -291,11 +278,9 @@
       Vol(ii) = Vmin + Vstp*(ii-1)
    END DO
        
-   IF(spomod == 3) Cback = Sav(:,:,m) !Set matrix Cij
-
    !Convert from Voigt notation to 4th order tensor
    DO ii = 1,3; DO jj = 1,3; DO kk = 1,3; DO ll=1,3
-      Cback3(ii,jj,kk,ll) = Cback(ijkl(ii,jj),ijkl(kk,ll))
+      Cback3(ii,jj,kk,ll) = Cmat(ijkl(ii,jj),ijkl(kk,ll))
       Cinc3(ii,jj,kk,ll)  = Cinc(ijkl(ii,jj),ijkl(kk,ll))
    END DO; END DO; END DO; END DO
 
@@ -415,7 +400,58 @@
    END SUBROUTINE greenfunction
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Directions used to integrate the interaction tensor of the DEM model   !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE demdirections
+
+   !Directions x on a grid of 100 x 200 intervals in colatitude and longitude,
+   !divided by the semiaxes of the inclusions (esa). As opposite directions give 
+   !the same contribution to the interaction tensor, each pair is taken once,
+   !with the sum of the two weights
+
+   USE comvar
+
+   IMPLICIT NONE
+
+   INTEGER, PARAMETER :: n = 100
+   INTEGER :: pp,qq,it,ip
+   DOUBLE PRECISION, PARAMETER :: stpdem = 3.14159265358979324d0/n
+   DOUBLE PRECISION :: x(3),w(n/2,0:2*n-1),SurfArea
+
+   w = 0d0
+   !The poles have zero weight
+   DO pp = 1,n-1 ; DO qq = 0,2*n-1
+      it = pp ; ip = qq
+      !Opposite direction in the upper hemisphere
+      IF(it > n/2 .OR. (it == n/2 .AND. ip >= n)) THEN
+         it = n - it ; ip = MOD(ip + n,2*n)
+      END IF
+      w(it,ip) = w(it,ip) + sin(stpdem*pp)
+   END DO ; END DO
+   SurfArea = SUM(w)
+
+   ndem = COUNT(w /= 0d0)
+   IF(ALLOCATED(demx)) DEALLOCATE(demx,demw)
+   ALLOCATE(demx(ndem,6),demw(ndem,6))
+
+   ndem = 0
+   DO it = 1,n/2 ; DO ip = 0,2*n-1
+      IF(w(it,ip) /= 0d0) THEN
+         ndem = ndem + 1
+         x(1) = sin(stpdem*it)*cos(stpdem*ip)/esa(1)
+         x(2) = sin(stpdem*it)*sin(stpdem*ip)/esa(2)
+         x(3) = cos(stpdem*it)/esa(3)
+         demx(ndem,1) = x(1)*x(1) ; demx(ndem,2) = x(2)*x(2) ; demx(ndem,3) = x(3)*x(3)
+         demx(ndem,4) = x(2)*x(3) ; demx(ndem,5) = x(1)*x(3) ; demx(ndem,6) = x(1)*x(2)
+         demw(ndem,:) = demx(ndem,:)*w(it,ip)/SurfArea
+      END IF
+   END DO ; END DO
+
+   END SUBROUTINE demdirections
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Interaction tensor of the DEM model                                    !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
    
    SUBROUTINE interactiontensor(c0dem,G)
@@ -424,39 +460,62 @@
 
    IMPLICIT NONE
 
-   INTEGER :: ii,jj,kk,ll,pp,qq,rr,ss,tt,uu
-   DOUBLE PRECISION :: SurfArea,x(3)  
-   DOUBLE PRECISION, DIMENSION(3,3) :: Kinv,K    
+   INTEGER, PARAMETER :: nb = 256 !Directions are processed in blocks of nb
+   INTEGER, PARAMETER :: r1(6) = (/1,2,3,2,1,1/), r2(6) = (/1,2,3,3,3,2/)
+   INTEGER :: ii,jj,kk,ll,i,i0,n
+   DOUBLE PRECISION :: a(6,6),G6(6,6),k1,k2,k3,k4,k5,k6,d,s
+   DOUBLE PRECISION :: Kinv(nb,6)
    DOUBLE PRECISION, DIMENSION(3,3,3,3) :: c0dem,G
+
+   !Christoffel stiffness tensor K = a*x (11,22,33,23,13,12)
+   DO ii = 1,6
+      DO jj = 1,3
+         a(ii,jj) = c0dem(r1(ii),jj,r2(ii),jj)
+      END DO
+      DO jj = 4,6
+         a(ii,jj) = c0dem(r1(ii),r1(jj),r2(ii),r2(jj)) + c0dem(r1(ii),r2(jj),r2(ii),r1(jj))
+      END DO
+   END DO
   
-   G = 0d0
-   SurfArea = 0d0
-   DO pp=1,thetanum; DO qq=1,phinum
-      
-      !Directions
-      x(1)=sin(thetaspo(pp))*cos(phispo(qq))/esa(1)
-      x(2)=sin(thetaspo(pp))*sin(phispo(qq))/esa(2)
-      x(3)=cos(thetaspo(pp))/esa(3)
-      
-      !Christoffel stiffness tensor K
-      K = 0d0
-      DO rr = 1,3; DO ss = 1,3; DO tt = 1,3; DO uu=1,3
-         K(rr,tt)=K(rr,tt)+c0dem(rr,ss,tt,uu)*x(ss)*x(uu)
-      END DO; END DO; END DO; END DO
-       
+   G6 = 0d0
+   DO i0 = 0,ndem-1,nb
+
+      n = MIN(nb,ndem-i0)
+
       !Find inverse of K
-      CALL inverse(K,Kinv,3)
+      !$omp simd private(k1,k2,k3,k4,k5,k6,d)
+      DO i = 1,n
+         k1 = a(1,1)*demx(i0+i,1)+a(1,2)*demx(i0+i,2)+a(1,3)*demx(i0+i,3)+a(1,4)*demx(i0+i,4)+a(1,5)*demx(i0+i,5)+a(1,6)*demx(i0+i,6)
+         k2 = a(2,1)*demx(i0+i,1)+a(2,2)*demx(i0+i,2)+a(2,3)*demx(i0+i,3)+a(2,4)*demx(i0+i,4)+a(2,5)*demx(i0+i,5)+a(2,6)*demx(i0+i,6)
+         k3 = a(3,1)*demx(i0+i,1)+a(3,2)*demx(i0+i,2)+a(3,3)*demx(i0+i,3)+a(3,4)*demx(i0+i,4)+a(3,5)*demx(i0+i,5)+a(3,6)*demx(i0+i,6)
+         k4 = a(4,1)*demx(i0+i,1)+a(4,2)*demx(i0+i,2)+a(4,3)*demx(i0+i,3)+a(4,4)*demx(i0+i,4)+a(4,5)*demx(i0+i,5)+a(4,6)*demx(i0+i,6)
+         k5 = a(5,1)*demx(i0+i,1)+a(5,2)*demx(i0+i,2)+a(5,3)*demx(i0+i,3)+a(5,4)*demx(i0+i,4)+a(5,5)*demx(i0+i,5)+a(5,6)*demx(i0+i,6)
+         k6 = a(6,1)*demx(i0+i,1)+a(6,2)*demx(i0+i,2)+a(6,3)*demx(i0+i,3)+a(6,4)*demx(i0+i,4)+a(6,5)*demx(i0+i,5)+a(6,6)*demx(i0+i,6)
+         d  = 1d0/(k1*(k2*k3 - k4*k4) - k6*(k6*k3 - k4*k5) + k5*(k6*k4 - k2*k5))
+         Kinv(i,1) = (k2*k3 - k4*k4)*d
+         Kinv(i,2) = (k1*k3 - k5*k5)*d
+         Kinv(i,3) = (k1*k2 - k6*k6)*d
+         Kinv(i,4) = (k5*k6 - k1*k4)*d
+         Kinv(i,5) = (k4*k6 - k2*k5)*d
+         Kinv(i,6) = (k4*k5 - k3*k6)*d
+      END DO
 
-      DO ii = 1,3; DO kk = 1,3; DO jj = 1,3; DO ll=1,3
-         !Hornby, 1994, Geophysics
-         G(ii,jj,kk,ll) = G(ii,jj,kk,ll) + Kinv(ii,jj)*x(kk)*x(ll)*sin(thetaspo(pp))!*stp*stp
-         !Mainprice, 2015, Treat. Geophys.
-         !G(ii,kk,jj,ll) = G(ii,kk,jj,ll) + Kinv(ii,jj)*x(kk)*x(ll)*sin(thetaspo(pp))!*stp*stp
-      END DO; END DO; END DO; END DO
-      SurfArea = SurfArea + sin(thetaspo(pp))!*stp*stp
-   END DO; END DO
+      DO jj = 1,6 ; DO ii = 1,6
+         s = 0d0
+         !$omp simd reduction(+:s)
+         DO i = 1,n
+            s = s + Kinv(i,ii)*demw(i0+i,jj)
+         END DO
+         G6(ii,jj) = G6(ii,jj) + s
+      END DO ; END DO
 
-   G = G/SurfArea
+   END DO
+
+   !Hornby, 1994, Geophysics
+   !Mainprice, 2015, Treat. Geophys., has G(ii,kk,jj,ll) instead of G(ii,jj,kk,ll)
+   DO ii = 1,3; DO kk = 1,3; DO jj = 1,3; DO ll=1,3
+      G(ii,jj,kk,ll) = G6(ijkl(ii,jj),ijkl(kk,ll))
+   END DO; END DO; END DO; END DO
 
    END SUBROUTINE interactiontensor
       
@@ -630,254 +689,77 @@
    IMPLICIT NONE
 
    INTEGER :: i,j,k,rt,gi,dum_int(2)
-   DOUBLE PRECISION :: dum(3),A,B,C,F,Lh,N,S,R,T,RRhom
    DOUBLE PRECISION :: volfractmin,rhomin,vsmin,vpmin,mu,theta
-   DOUBLE PRECISION, DIMENSION(ptnum,21) :: Rhodum,Vpdum,Vsdum,Vdum
-   INTEGER(HID_T)  :: file_id, group_id, dataspace_id, dataset_id, attr_id, dcpl,memtype !Handles
+   DOUBLE PRECISION, DIMENSION(:,:), ALLOCATABLE :: Rhodum,Vpdum,Vsdum,Vdum,N,Lh,R,S,T
+   CHARACTER(12), PARAMETER :: rockname(5) = (/'dunite      ','hartzburgite','pyrolite    ','morb        ','pyroxenite  '/)
+   INTEGER(HID_T)  :: file_id, group_id !Handles
    INTEGER     ::   error  ! Error flag
 
-   !Read mineral density, vs, vp and volume fraction         
    dum_int(1)=ptnum
    dum_int(2)=21
 
+   ALLOCATE(Rhodum(ptnum,21),Vpdum(ptnum,21),Vsdum(ptnum,21),Vdum(ptnum,21))
+   ALLOCATE(N(tnum,pnum),Lh(tnum,pnum),R(tnum,pnum),S(tnum,pnum),T(tnum,pnum))
+   ALLOCATE(AA(tnum,pnum),BB(tnum,pnum),CC(tnum,pnum),FF(tnum,pnum),LLL(tnum,pnum),NN(tnum,pnum),RRho(tnum,pnum))
+   N = 0d0 ; Lh = 0d0 ; R = 0d0 ; S = 0d0 ; T = 0d0 ; RRho = 0d0
+
+   !Dunite, hartzburgite (Xu et al., 2008, EPSL), pyrolite, basalt, pyroxenite
    DO rt = 1, rocknum
 
-   IF(volfractrock(rt) /= 0) THEN
-
-   !Dunite
-   IF(rt == 1) THEN
-
-      !Dunite   
-      CALL H5open_f (error)
-      CALL H5Fopen_f("../DATABASES/MMA-EoS/dunite.h5", H5F_ACC_RDONLY_F, file_id, error)
-      CALL H5Gopen_f(file_id, "/minerals", group_id, error)
-
-      !Read mineral density, vs, vp and volume fraction         
-      CALL load_database(2,group_id,dum_int,Rhodum(:,:),'Rho')
-      CALL load_database(2,group_id,dum_int,Vpdum(:,:),'Vp')
-      CALL load_database(2,group_id,dum_int,Vsdum(:,:),'Vs')
-      CALL load_database(2,group_id,dum_int,Vdum(:,:),'Volume')
-
-      CALL H5Gclose_f(group_id, error)
-      CALL H5Fclose_f(file_id, error)
-      CALL H5close_f(error)
-      !Close FORTRAN interface.
-  
-      DO j = 1 , tnum ; DO i = 1 , pnum
-         gi = j + (i-1)*tnum
-         vsminer(rt,j,i,:) = Vsdum(gi,:)
-         vpminer(rt,j,i,:) = Vpdum(gi,:)
-         rhominer(rt,j,i,:) = Rhodum(gi,:)
-         volfractminer(rt,j,i,:) = Vdum(gi,:)
-         DO k = 1, numminer(rt)
-            IF (isnan(vsminer(rt,j,i,k))) vsminer(rt,j,i,k)=0d0
-            IF (isnan(vpminer(rt,j,i,k))) vpminer(rt,j,i,k)=0d0
-            IF (isnan(rhominer(rt,j,i,k))) rhominer(rt,j,i,k)=0d0
-            IF (isnan(volfractminer(rt,j,i,k))) volfractminer(rt,j,i,k)=0d0
-         END DO
-      END DO ; END DO
-
-   END IF
-   
-   !Harzburgite (Xu et al., 2008, EPSL)
-   IF(rt == 2) THEN
+      IF(volfractrock(rt) == 0) CYCLE
 
       !Read mineral density, vs, vp and volume fraction         
       CALL H5open_f (error)
-      CALL H5Fopen_f("../DATABASES/MMA-EoS/hartzburgite.h5", H5F_ACC_RDONLY_F, file_id, error)
+      CALL H5Fopen_f("../DATABASES/MMA-EoS/"//TRIM(rockname(rt))//".h5", H5F_ACC_RDONLY_F, file_id, error)
       CALL H5Gopen_f(file_id, "/minerals", group_id, error)
 
-      !Read mineral density, vs, vp and volume fraction         
-      CALL load_database(2,group_id,dum_int,Rhodum(:,:),'Rho')
-      CALL load_database(2,group_id,dum_int,Vpdum(:,:),'Vp')
-      CALL load_database(2,group_id,dum_int,Vsdum(:,:),'Vs')
-      CALL load_database(2,group_id,dum_int,Vdum(:,:),'Volume')
+      CALL load_database(2,group_id,dum_int,Rhodum,'Rho')
+      CALL load_database(2,group_id,dum_int,Vpdum,'Vp')
+      CALL load_database(2,group_id,dum_int,Vsdum,'Vs')
+      CALL load_database(2,group_id,dum_int,Vdum,'Volume')
 
       CALL H5Gclose_f(group_id, error)
       CALL H5Fclose_f(file_id, error)
       CALL H5close_f(error)
       !Close FORTRAN interface.
 
-      DO j = 1 , tnum ; DO i = 1 , pnum
+      !Contribution of the rock to STILWE f(P,T)
+      DO k = 1, numminer(rt) ; DO i = 1 , pnum ; DO j = 1 , tnum
          gi = j + (i-1)*tnum
-         vsminer(rt,j,i,:) = Vsdum(gi,:)
-         vpminer(rt,j,i,:) = Vpdum(gi,:)
-         rhominer(rt,j,i,:) = Rhodum(gi,:)
-         volfractminer(rt,j,i,:) = Vdum(gi,:)
-         DO k = 1, numminer(rt)
-            IF (isnan(vsminer(rt,j,i,k))) vsminer(rt,j,i,k)=0d0
-            IF (isnan(vpminer(rt,j,i,k))) vpminer(rt,j,i,k)=0d0
-            IF (isnan(rhominer(rt,j,i,k))) rhominer(rt,j,i,k)=0d0
-            IF (isnan(volfractminer(rt,j,i,k))) volfractminer(rt,j,i,k)=0d0
-         END DO
-      END DO ; END DO
-
-   END IF
-   
-   !Pyrolite (Xu et al., 2008, EPSL)
-   IF(rt == 3) THEN
-
-      !Read mineral density, vs, vp and volume fraction         
-      CALL H5open_f (error)
-      CALL H5Fopen_f("../DATABASES/MMA-EoS/pyrolite.h5", H5F_ACC_RDONLY_F, file_id, error)
-      CALL H5Gopen_f(file_id, "/minerals", group_id, error)
-
-      !Read mineral density, vs, vp and volume fraction         
-      CALL load_database(2,group_id,dum_int,Rhodum(:,:),'Rho')
-      CALL load_database(2,group_id,dum_int,Vpdum(:,:),'Vp')
-      CALL load_database(2,group_id,dum_int,Vsdum(:,:),'Vs')
-      CALL load_database(2,group_id,dum_int,Vdum(:,:),'Volume')
-
-      CALL H5Gclose_f(group_id, error)
-      CALL H5Fclose_f(file_id, error)
-      CALL H5close_f(error)
-      !Close FORTRAN interface.
-
-      DO j = 1 , tnum ; DO i = 1 , pnum
-         gi = j + (i-1)*tnum
-         vsminer(rt,j,i,:) = Vsdum(gi,:)
-         vpminer(rt,j,i,:) = Vpdum(gi,:)
-         rhominer(rt,j,i,:) = Rhodum(gi,:)
-         volfractminer(rt,j,i,:) = Vdum(gi,:)
-         DO k = 1, numminer(rt)
-            IF (isnan(vsminer(rt,j,i,k))) vsminer(rt,j,i,k)=0d0
-            IF (isnan(vpminer(rt,j,i,k))) vpminer(rt,j,i,k)=0d0
-            IF (isnan(rhominer(rt,j,i,k))) rhominer(rt,j,i,k)=0d0
-            IF (isnan(volfractminer(rt,j,i,k))) volfractminer(rt,j,i,k)=0d0
-         END DO
-      END DO ; END DO
-
-   END IF
-   
-   !Basalt (MORB) (Xu et al., 2008, EPSL))
-   IF(rt == 4) THEN
-
-      !Read mineral density, vs, vp and volume fraction         
-      CALL H5open_f (error)
-      CALL H5Fopen_f("../DATABASES/MMA-EoS/morb.h5", H5F_ACC_RDONLY_F, file_id, error)
-      CALL H5Gopen_f(file_id, "/minerals", group_id, error)
-
-      !Read mineral density, vs, vp and volume fraction         
-      CALL load_database(2,group_id,dum_int,Rhodum(:,:),'Rho')
-      CALL load_database(2,group_id,dum_int,Vpdum(:,:),'Vp')
-      CALL load_database(2,group_id,dum_int,Vsdum(:,:),'Vs')
-      CALL load_database(2,group_id,dum_int,Vdum(:,:),'Volume')
-
-      CALL H5Gclose_f(group_id, error)
-      CALL H5Fclose_f(file_id, error)
-      CALL H5close_f(error)
-      !Close FORTRAN interface.
-
-      DO j = 1 , tnum ; DO i = 1 , pnum
-         gi = j + (i-1)*tnum
-         vsminer(rt,j,i,:) = Vsdum(gi,:)
-         vpminer(rt,j,i,:) = Vpdum(gi,:)
-         rhominer(rt,j,i,:) = Rhodum(gi,:)
-         volfractminer(rt,j,i,:) = Vdum(gi,:)
-         DO k = 1, numminer(rt)
-            IF (isnan(vsminer(rt,j,i,k))) vsminer(rt,j,i,k)=0d0
-            IF (isnan(vpminer(rt,j,i,k))) vpminer(rt,j,i,k)=0d0
-            IF (isnan(rhominer(rt,j,i,k))) rhominer(rt,j,i,k)=0d0
-            IF (isnan(volfractminer(rt,j,i,k))) volfractminer(rt,j,i,k)=0d0
-         END DO
-      END DO ; END DO
-
-   END IF
-   
-   !Pyroxenite (Hirschmann, 2006, Geology)
-   IF(rt == 5) THEN
-
-      !Read mineral density, vs, vp and volume fraction         
-      CALL H5open_f (error)
-      CALL H5Fopen_f("../DATABASES/MMA-EoS/pyroxenite.h5", H5F_ACC_RDONLY_F, file_id, error)
-      CALL H5Gopen_f(file_id, "/minerals", group_id, error)
-
-      !Read mineral density, vs, vp and volume fraction         
-      CALL load_database(2,group_id,dum_int,Rhodum(:,:),'Rho')
-      CALL load_database(2,group_id,dum_int,Vpdum(:,:),'Vp')
-      CALL load_database(2,group_id,dum_int,Vsdum(:,:),'Vs')
-      CALL load_database(2,group_id,dum_int,Vdum(:,:),'Volume')
-
-      CALL H5Gclose_f(group_id, error)
-      CALL H5Fclose_f(file_id, error)
-      CALL H5close_f(error)
-      !Close FORTRAN interface.
-
-      DO j = 1 , tnum ; DO i = 1 , pnum
-         gi = j + (i-1)*tnum
-         vsminer(rt,j,i,:) = Vsdum(gi,:)
-         vpminer(rt,j,i,:) = Vpdum(gi,:)
-         rhominer(rt,j,i,:) = Rhodum(gi,:)
-         volfractminer(rt,j,i,:) = Vdum(gi,:)
-         DO k = 1, numminer(rt)
-            IF (isnan(vsminer(rt,j,i,k))) vsminer(rt,j,i,k)=0d0
-            IF (isnan(vpminer(rt,j,i,k))) vpminer(rt,j,i,k)=0d0
-            IF (isnan(rhominer(rt,j,i,k))) rhominer(rt,j,i,k)=0d0
-            IF (isnan(volfractminer(rt,j,i,k))) volfractminer(rt,j,i,k)=0d0
-         END DO
-      END DO ; END DO
-
-   END IF
-   
-   END IF
-
-   END DO
-
-   !Compute STILWE f(P,T)
-   ALLOCATE(AA(tnum,pnum),BB(tnum,pnum),CC(tnum,pnum),FF(tnum,pnum),LLL(tnum,pnum),NN(tnum,pnum),RRho(tnum,pnum))
-
-   DO j = 1 , tnum ; DO i = 1 , pnum
-
-      N = 0d0 ; Lh = 0d0 ; R = 0d0 ; S = 0d0 ; T = 0d0 ; RRhom = 0d0
-
-      DO rt = 1, rocknum
-
-         IF(volfractrock(rt) /= 0) THEN
-
-         DO k = 1, numminer(rt)
-         IF(volfractminer(rt,j,i,k) .GT. 0d0) THEN
+         IF(Vdum(gi,k) .GT. 0d0) THEN
             !Mineral volume fraction
-            volfractmin = volfractminer(rt,j,i,k)*volfractrock(rt)
+            volfractmin = Vdum(gi,k)*volfractrock(rt)
             !Mineral density
-            rhomin = rhominer(rt,j,i,k)
+            rhomin = Rhodum(gi,k) ; IF(isnan(rhomin)) rhomin = 0d0
             !Mineral Vs
-            vsmin = vsminer(rt,j,i,k) 
+            vsmin = Vsdum(gi,k) ; IF(isnan(vsmin)) vsmin = 0d0
             !Mineral Vp
-            vpmin = vpminer(rt,j,i,k)
+            vpmin = Vpdum(gi,k) ; IF(isnan(vpmin)) vpmin = 0d0
             !Shear modulus (GPa)
             mu = rhomin*vsmin**2d0*1d-3
             !Vs^2/Vp^2
             theta = (vsmin/vpmin)**2d0
             !Love parameters
-            N = N + volfractmin*mu
-            Lh = Lh + volfractmin/mu
-            R = R + volfractmin*theta/mu
-            S = S + volfractmin*theta*mu
-            T = T + volfractmin*theta
-            RRhom = RRhom + volfractmin*rhomin
+            N(j,i) = N(j,i) + volfractmin*mu
+            Lh(j,i) = Lh(j,i) + volfractmin/mu
+            R(j,i) = R(j,i) + volfractmin*theta/mu
+            S(j,i) = S(j,i) + volfractmin*theta*mu
+            T(j,i) = T(j,i) + volfractmin*theta
+            RRho(j,i) = RRho(j,i) + volfractmin*rhomin
          END IF
-         END DO
-         
-         END IF
+      END DO ; END DO ; END DO
 
-      END DO
+   END DO
 
-      Lh=1d0/Lh;
-      C=1d0/R !Vph^2*rho
-      F=C*(1d0-2d0*T)
-      B=2d0*N - 4d0*S + C*(1d0-2d0*T)**2d0
-      A=B+2d0*N !Vpv^2*rho
+   !Compute STILWE f(P,T)
+   LLL = 1d0/Lh
+   CC = 1d0/R !Vph^2*rho
+   FF = CC*(1d0-2d0*T)
+   BB = 2d0*N - 4d0*S + CC*(1d0-2d0*T)**2d0
+   AA = BB+2d0*N !Vpv^2*rho
+   NN = N
 
-      !Polarization anisotropy
-      AA(j,i) = A
-      BB(j,i) = B
-      CC(j,i) = C
-      FF(j,i) = F
-      LLL(j,i) = Lh
-      NN(j,i) = N
-      RRho(j,i) = RRhom
-
-   END DO ; END DO
+   DEALLOCATE(Rhodum,Vpdum,Vsdum,Vdum,N,Lh,R,S,T)
 
    END SUBROUTINE loadHefestograin
 
@@ -983,17 +865,14 @@
       DO rt = 1, rocknum
 
          gi = j + (i-1)*tnum
-         rhorock(rt,j,i) = Rhodum(rt,gi)
-         vsrock(rt,j,i)  = Vsdum(rt,gi)
-         vprock(rt,j,i)  = Vpdum(rt,gi)
 
          IF(volfractrock(rt) > 0d0) THEN
             !Mineral density
-            rhomin = rhorock(rt,j,i)
+            rhomin = Rhodum(rt,gi)
             !Mineral Vs
-            vsmin = vsrock(rt,j,i)
+            vsmin = Vsdum(rt,gi)
             !Mineral Vp
-            vpmin = vprock(rt,j,i)
+            vpmin = Vpdum(rt,gi)
             !Shear modulus (GPa)
             mu = rhomin*vsmin**2d0*1d-3
             !Vs^2/Vp^2

@@ -49,6 +49,7 @@
 SUBROUTINE eulerian_output(dt_str5,cijkl_dir,output_dir)
 
 USE comvar
+USE voigt21
 USE hdf5   
 
 IMPLICIT NONE
@@ -70,14 +71,18 @@ INTEGER, DIMENSION(:,:), ALLOCATABLE :: connectivity
 DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: dVp,dVs,Vp,Vs,E_chi,G,Vpref,Vsref,Rhoref,Rhon0,fsen0,depth
 DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: Rpp,Rps,Tpp,Tps,ERpp,ERps,ETpp,ETps
 DOUBLE PRECISION, DIMENSION(:,:), ALLOCATABLE :: vertices,azimuthal,xyz,TIaxis 
-DOUBLE PRECISION, DIMENSION(:,:,:), ALLOCATABLE :: Savref
+DOUBLE PRECISION, DIMENSION(:,:), ALLOCATABLE :: Savref
 
 !PSI 
 INTEGER :: ii2,ii3,num_nodes_in_longitude, num_nodes_in_latitude, num_nodes_in_radial,tf_density_normalized
 DOUBLE PRECISION :: model_radius_km, long_origin_deg, lat_origin_deg, rotation_from_north_deg
 DOUBLE PRECISION :: dlon_deg, dlat_deg, delevation_km
 DOUBLE PRECISION :: midlon,midlat,middepth,X1s,X2s,X3s
-DOUBLE PRECISION, DIMENSION (6,6) :: Savn0    
+DOUBLE PRECISION, DIMENSION (6,6) :: C6,Savn0
+!Lines of the text files
+INTEGER :: n
+CHARACTER (260), DIMENSION(:), ALLOCATABLE :: line1
+CHARACTER (350), DIMENSION(:), ALLOCATABLE :: line2
 
 CHARACTER (500) :: filename,filenamexmf
 CHARACTER (len=*) :: cijkl_dir,output_dir
@@ -120,7 +125,7 @@ END IF
 IF(nodenum > 16777216) write(*,"(a,i10,a)"),' WARNING : nodenum = ',nodenum,' > 2^24 = 16777216. There is an issue with Paraview reading grids with such a large number of nodes from HDF5 files. Decrease the grid resolution' 
 
 !Allocate arrays
-ALLOCATE(Savn(6,6,nodenum*yyy),Rhon(nodenum*yyy),fsen(nodenum*yyy))
+ALLOCATE(Savn(21,nodenum*yyy),Rhon(nodenum*yyy),fsen(nodenum*yyy))
 ALLOCATE(X1(nx11),X2(nx21),X3(nx31))
 
 !Grid coordinates
@@ -223,7 +228,7 @@ IF(cartspher == 2) THEN
       CALL rotmatrixZXZ(phi1,theta,phi2,acs)
 
       !Rotate with respect to local reference frame
-      CALL rotvoigt(Sav(:,:,m),acs,Sav(:,:,m))
+      CALL rot21(Sav(:,m),acs)
 
    END DO
    !$omp end do
@@ -235,6 +240,9 @@ END IF
 !!! Interpolate aggregates elastic tensor to the tomographic model grid by (bi-/tri-)linear interpolation
 CALL mark2node
 
+!The aggregates are not used anymore: free memory for the grid
+DEALLOCATE(mx1,mx2,mx3,mYY,rho,ln_fse,Sav)
+
 x=1
 y=nx11
 z=nx11*nx21
@@ -244,7 +252,7 @@ zc=(nx11-1)*(nx21-1)
 !Replicate along Z (Colat) direction
 IF(dimensions == 2 .AND. replicateZmod > 0 .AND. nx31 > 1) THEN
 
-   ALLOCATE(Sav0(6,6,z),Rhon0(z),fsen0(z))
+   ALLOCATE(Sav0(21,z),Rhon0(z),fsen0(z))
 
    !Save 2D reference plane
    DO i2=1,nx21
@@ -252,7 +260,7 @@ IF(dimensions == 2 .AND. replicateZmod > 0 .AND. nx31 > 1) THEN
       gi   = i1 + (i2-1)*y 
       Rhon0(gi) = Rhon(gi)
       fsen0(gi) = fsen(gi)
-      Sav0(:,:,gi) = Savn(:,:,gi)
+      Sav0(:,gi) = Savn(:,gi)
    END DO;END DO
 
    !$omp parallel & 
@@ -269,7 +277,7 @@ IF(dimensions == 2 .AND. replicateZmod > 0 .AND. nx31 > 1) THEN
 
          Rhon(gijk) = Rhon0(gi)
          fsen(gijk) = fsen0(gi)
-         Savn(:,:,gijk) = Sav0(:,:,gi)
+         Savn(:,gijk) = Sav0(:,gi)
 
       END DO
    END DO;END DO
@@ -294,7 +302,7 @@ IF(reflectmod /= 0) THEN
    !$omp shared(Savn,Rhon,fsen,X1,X3) &
    !$omp private(i1,i2,i3,gi,gijk,flag) &    
    !$omp firstprivate(reflectmod,acs,x,y,z,nx11,nx21,nx31,i1first,i1last,i3first,i3last)
-   !$omp do schedule(guided,8)
+   !$omp do collapse(2) schedule(guided)
    DO i3=1,nx31
    DO i2=1,nx21
    DO i1=1,nx11
@@ -322,8 +330,8 @@ IF(reflectmod /= 0) THEN
          Rhon(gi) = Rhon(gijk)
          fsen(gi) = fsen(gijk)
          !Mirror elastic tensor
-         Savn(:,:,gi) = Savn(:,:,gijk)
-         CALL rotvoigt(Savn(:,:,gi),acs,Savn(:,:,gi))
+         Savn(:,gi) = Savn(:,gijk)
+         CALL rot21(Savn(:,gi),acs)
       END IF
 
    END DO;END DO;END DO
@@ -334,39 +342,41 @@ END IF
 !END Reflect aggregates
 
 !Find the average density and elastic tensor at each depth
-ALLOCATE(Rhoref(nx21),Vpref(nx21),Vsref(nx21),Savref(6,6,nx21))
+ALLOCATE(Rhoref(nx21),Vpref(nx21),Vsref(nx21),Savref(21,nx21))
 
+!$omp parallel do schedule(static) private(i1,i2,i3,gi,zn,PwaveMod,SwaveMod)
 DO i2=1,nx21
    Rhoref(i2)=0d0
-   Savref(:,:,i2)=0d0
+   Savref(:,i2)=0d0
    zn=0
    DO i1=1,nx11
    DO i3=1,nx31
       gi = i1 + (i2-1)*y + (i3-1)*z
       IF(Rhon(gi) > 0) THEN
          Rhoref(i2)= Rhoref(i2) + Rhon(gi)
-         Savref(:,:,i2)= Savref(:,:,i2) + Savn(:,:,gi)
+         Savref(:,i2)= Savref(:,i2) + Savn(:,gi)
          zn=zn+1
       END IF
    END DO
    END DO
    Rhoref(i2)=Rhoref(i2)/REAL(zn)
-   Savref(:,:,i2)=Savref(:,:,i2)/REAL(zn)
+   Savref(:,i2)=Savref(:,i2)/REAL(zn)
 
    PwaveMod = 0d0; SwaveMod = 0d0
    !Set isotropic elastic tensor
-   CALL PSwavemod(Savref(:,:,i2),Pwavemod,Swavemod)
+   CALL PSwavemod(Savref(:,i2),Pwavemod,Swavemod)
    Vpref(i2) = sqrt(PwaveMod*1.0d9/Rhoref(i2))
    Vsref(i2) = sqrt(SwaveMod*1.0d9/Rhoref(i2))
 
 END DO
+!$omp end parallel do
 
 !Fill empty nodes
 !$omp parallel & 
 !$omp shared(Savn,Rhon,Savref,Rhoref) &
 !$omp private(yyy,i1,i2,i3,gi,PwaveMod,SwaveMod) &    
 !$omp firstprivate(x,y,z,nx11,nx21,nx31)
-!$omp do schedule(guided,8)
+!$omp do collapse(3) schedule(guided)
 DO yyy=1,yinyang
 DO i3=1,nx31
 DO i2=1,nx21
@@ -381,12 +391,7 @@ DO i1=1,nx11
       !Set isotropic elastic tensor
       PwaveMod = Vpref(i2)**2.0*Rhoref(i2)*1.0d-9 !GPa
       SwaveMod = Vsref(i2)**2.0*Rhoref(i2)*1.0d-9 !GPa
-      Savn(:,:,gi) = 0d0
-      Savn(1,1,gi) = PwaveMod; Savn(2,2,gi) = Savn(1,1,gi) ; Savn(3,3,gi) = Savn(1,1,gi)  
-      Savn(1,2,gi) = PwaveMod - 2*SwaveMod ; Savn(2,1,gi) = Savn(1,2,gi)   
-      Savn(1,3,gi) = Savn(1,2,gi) ; Savn(3,1,gi) = Savn(1,2,gi)   
-      Savn(2,3,gi) = Savn(1,2,gi) ; Savn(3,2,gi) = Savn(1,2,gi)   
-      Savn(4,4,gi) = SwaveMod; Savn(5,5,gi) = Savn(4,4,gi) ; Savn(6,6,gi) = Savn(4,4,gi) 
+      CALL iso21(PwaveMod,SwaveMod,Savn(:,gi))
 
    END IF
    
@@ -421,12 +426,17 @@ IF(specfem3Dmod > 0) THEN
    WRITE(20,'(3000f17.7)'),depth
    WRITE(20,'(a)') '#    RHO          C11          C12          C13          C14          C15          C16          C22          C23          C24          C25          C26          C33          C34          C35          C36          C44          C45          C46          C55          C56          C66'
 
+   !Lines are prepared in parallel, one depth level at a time
+   ALLOCATE(line1(nx11*nx31))
+
    DO yyy=1,yinyang
    DO i2=1,nx21
+   !$omp parallel do collapse(2) schedule(static) private(i1,i3,gi,n,phi1,theta,phi2,acs,C6,Savn0)
    DO i3=1,nx31
    DO i1=1,nx11
 
       gi = nodenum*(yyy-1) + i1 + (i2-1)*y + (i3-1)*z
+      n  = i1 + (i3-1)*nx11
 
       !phi1 = rotate around Z axis by pi/2
       !Phi -> Y, Theta -> X, Radial -> Z
@@ -446,11 +456,12 @@ IF(specfem3Dmod > 0) THEN
       !Transform Euler angles into direction cosine matrix
       CALL rotmatrixZXZ(phi1,theta,phi2,acs)
 
-      CALL rotvoigt(Savn(:,:,gi),acs,Savn0)
+      CALL unpack21(Savn(:,gi),C6)
+      CALL rotvoigt(C6,acs,Savn0)
 
       !In specfem3D_globe, X is east (long), Y is North (colat) and Z is radial distance positive upward
       !As a consequence, need to swap Y and Z axes
-      WRITE(20,'(1f8.1,21f12.3)'),Rhon(gi),&
+      WRITE(line1(n),'(1f8.1,21f12.3)') Rhon(gi),&
       Savn0(1,1),Savn0(1,2),Savn0(1,3),Savn0(1,4),Savn0(1,5),Savn0(1,6),&
                  Savn0(2,2),Savn0(2,3),Savn0(2,4),Savn0(2,5),Savn0(2,6),&
                             Savn0(3,3),Savn0(3,4),Savn0(3,5),Savn0(3,6),&
@@ -458,7 +469,12 @@ IF(specfem3Dmod > 0) THEN
                                                   Savn0(5,5),Savn0(5,6),&
                                                              Savn0(6,6)  
 
-   END DO;END DO;END DO; END DO
+   END DO;END DO
+   !$omp end parallel do
+   WRITE(20,'(a)') line1
+   END DO;END DO
+
+   DEALLOCATE(line1)
 
    CLOSE(20)
 
@@ -512,10 +528,15 @@ IF(psitomomod > 0) THEN
    !Coordinates, elastic moduli, density
    !DO yyy=1,yinyang
    yyy = 1 ! not active for global seismology
+   !Lines are prepared in parallel, one depth level at a time
+   ALLOCATE(line2(nx11*nx31))
+
    DO i2=1,nx21
+   !$omp parallel do collapse(2) schedule(static) private(i1,i3,ii2,ii3,gi,n,phi1,theta,phi2,acs,Savn0,X1s,X2s,X3s)
    DO i3=1,nx31
    DO i1=1,nx11
 
+      n   = i1 + (i3-1)*nx11
       ii2 = i2
       ii3 = i3
       if(cartspher==1) ii2 = nx21 - i2 + 1 !ordered from bottom to the surface
@@ -523,7 +544,7 @@ IF(psitomomod > 0) THEN
 
       gi = nodenum*(yyy-1) + i1 + (ii2-1)*y + (ii3-1)*z
       
-      Savn0(:,:) = Savn(:,:,gi)
+      CALL unpack21(Savn(:,gi),Savn0)
 
       !Cartesian coordinates
       if(cartspher == 1) then
@@ -553,7 +574,7 @@ IF(psitomomod > 0) THEN
 
       if(tf_density_normalized .EQ. 0) then
 
-      write(10,'(*(e12.5, ", "))') X1s,X3s,X2s,&
+      write(line2(n),'(*(e12.5, ", "))') X1s,X3s,X2s,&
       Savn0(1,1),Savn0(1,2),Savn0(1,3),Savn0(1,4),Savn0(1,5),Savn0(1,6),&
                  Savn0(2,2),Savn0(2,3),Savn0(2,4),Savn0(2,5),Savn0(2,6),&
                             Savn0(3,3),Savn0(3,4),Savn0(3,5),Savn0(3,6),&
@@ -566,7 +587,7 @@ IF(psitomomod > 0) THEN
 
       Savn0 = Savn0*1.0d9/Rhon(gi)
 
-      write(10,'(*(e12.5, ", "))') X1s,X3s,X2s,&
+      write(line2(n),'(*(e12.5, ", "))') X1s,X3s,X2s,&
       Savn0(1,1),Savn0(1,2),Savn0(1,3),Savn0(1,4),Savn0(1,5),Savn0(1,6),&
                  Savn0(2,2),Savn0(2,3),Savn0(2,4),Savn0(2,5),Savn0(2,6),&
                             Savn0(3,3),Savn0(3,4),Savn0(3,5),Savn0(3,6),&
@@ -576,7 +597,13 @@ IF(psitomomod > 0) THEN
 
       end if
          
-   END DO;END DO;END DO
+   END DO;END DO
+   !$omp end parallel do
+   if(tf_density_normalized .EQ. 0) write(10,'(a)') line2
+   if(tf_density_normalized .NE. 0) write(10,'(a)') line2(:)(1:336)
+   END DO
+
+   DEALLOCATE(line2)
 
    CLOSE(10)
 
@@ -585,7 +612,7 @@ END IF
 !!! Calculate Vp and Vs
 IF(vpvsmod > 0 ) THEN
       
-   ALLOCATE(Vp(nodenum*yyy),Vs(nodenum*yyy))
+   ALLOCATE(Vp(nodenum*yinyang),Vs(nodenum*yinyang))
 
    Vp = 0d0 ; Vs = 0d0 
    
@@ -593,7 +620,7 @@ IF(vpvsmod > 0 ) THEN
    !$omp shared(Savn,Rhon,fsen,Vp,Vs,X1,X3) &
    !$omp private(yyy,i1,i2,i3,gi,PwaveMod,SwaveMod) &    
    !$omp firstprivate(vpvsmod,pi,ln_fse_min,x,y,z,nx11,nx21,nx31)
-   !$omp do schedule(guided,8)
+   !$omp do collapse(3) schedule(guided)
    DO yyy=1,yinyang
    DO i3=1,nx31
    DO i2=1,nx21
@@ -615,7 +642,7 @@ IF(vpvsmod > 0 ) THEN
             PwaveMod = 0d0; SwaveMod = 0d0 
             !Isotropic Vp,Vs, useful to see only thermal anomalies
             !Calculate isotropic Vp and Vs by finding isotropic part of the elastic tensor
-            CALL PSwavemod(Savn(:,:,gi),Pwavemod,Swavemod)
+            CALL PSwavemod(Savn(:,gi),Pwavemod,Swavemod)
      
          END IF
      
@@ -634,6 +661,7 @@ IF(vpvsmod > 0 ) THEN
    !Find the average Vp and Vs velocities at each depth
    !This is needed again if vpvsmod = 2 and Vp,Vs are not isotropic
 
+   !$omp parallel do schedule(static) private(i1,i2,i3,gi,zn)
    DO i2=1,nx21
       Vpref(i2)=0d0
       Vsref(i2)=0d0
@@ -651,8 +679,9 @@ IF(vpvsmod > 0 ) THEN
       Vpref(i2)=Vpref(i2)/REAL(zn)
       Vsref(i2)=Vsref(i2)/REAL(zn)
    END DO
+   !$omp end parallel do
 
-   ALLOCATE(dVp(nodenum*yyy),dVs(nodenum*yyy))
+   ALLOCATE(dVp(nodenum*yinyang),dVs(nodenum*yinyang))
 
    dVp = 0d0 ; dVs = 0d0
    
@@ -660,7 +689,7 @@ IF(vpvsmod > 0 ) THEN
    !$omp shared(Savn,Rhon,fsen,Vp,Vs,dVp,dVs,Vpref,Vsref,Rhoref,X1,X3) &
    !$omp private(yyy,i1,i2,i3,gi,giref) &    
    !$omp firstprivate(dvpvsmod,nx1ref,nx3ref,x,y,z,nx11,nx21,nx31)
-   !$omp do schedule(guided,8)
+   !$omp do collapse(3) schedule(guided)
    DO yyy=1,yinyang
    DO i3=1,nx31
    DO i2=1,nx21
@@ -705,8 +734,8 @@ DEALLOCATE(Rhoref,Savref,Vpref,Vsref)
 
 IF(zoeppritzmod .NE. 0) THEN
    
-   ALLOCATE(Rpp(nodenum*yyy),Rps(nodenum*yyy),Tpp(nodenum*yyy),Tps(nodenum*yyy))
-   ALLOCATE(ERpp(nodenum*yyy),ERps(nodenum*yyy),ETpp(nodenum*yyy),ETps(nodenum*yyy))
+   ALLOCATE(Rpp(nodenum*yinyang),Rps(nodenum*yinyang),Tpp(nodenum*yinyang),Tps(nodenum*yinyang))
+   ALLOCATE(ERpp(nodenum*yinyang),ERps(nodenum*yinyang),ETpp(nodenum*yinyang),ETps(nodenum*yinyang))
 
    Rpp = 0d0 ; Rps = 0d0 ; Tpp = 0d0 ; Tps = 0d0  
    ERpp = 0d0 ; ERps = 0d0 ; ETpp = 0d0 ; ETps = 0d0
@@ -715,7 +744,7 @@ IF(zoeppritzmod .NE. 0) THEN
    !$omp shared(Savn,Rhon,fsen,Rpp,Rps,Tpp,Tps,ERpp,ERps,ETpp,ETps) &
    !$omp private(yyy,i1,i2,i3,gi,PwaveMod,SwaveMod,ro1,ro2,Vp01,Vp02,Vs01,Vs02,Pcritangle,p,k1,k2,j1,j2,a,b,c,d,E1,F,G1,H,D1) &    
    !$omp firstprivate(zoeppritzmod,ln_fse_min,x,y,z,nx11,nx21,nx31,Incangle)
-   !$omp do schedule(guided,8)
+   !$omp do collapse(3) schedule(guided)
    DO yyy=1,yinyang
    DO i3=1,nx31
    DO i2=1,nx21
@@ -736,7 +765,7 @@ IF(zoeppritzmod .NE. 0) THEN
                CALL SLOWNESS(gi-y,PwaveMod,SwaveMod)
             end if
             if(zoeppritzmod == 1 .OR. fsen(gi) < ln_fse_min) then
-               CALL PSwavemod(Savn(:,:,gi-y),Pwavemod,Swavemod)
+               CALL PSwavemod(Savn(:,gi-y),Pwavemod,Swavemod)
             end if
 
             Vp01 = (PwaveMod*1e+9/Rhon(gi-y))**0.5d0
@@ -748,7 +777,7 @@ IF(zoeppritzmod .NE. 0) THEN
                CALL SLOWNESS(gi,PwaveMod,SwaveMod)
             end if
             if(zoeppritzmod == 1 .OR. fsen(gi) < ln_fse_min) then
-               CALL PSwavemod(Savn(:,:,gi),Pwavemod,Swavemod)
+               CALL PSwavemod(Savn(:,gi),Pwavemod,Swavemod)
             end if
 
             Vp02 = (PwaveMod*1e+9/Rhon(gi))**0.5d0
@@ -833,7 +862,7 @@ END IF
 
 IF(radialmod .NE. 0) THEN
       
-   ALLOCATE(E_chi(nodenum*yyy))
+   ALLOCATE(E_chi(nodenum*yinyang))
 
    E_chi = 1d0
    
@@ -841,7 +870,7 @@ IF(radialmod .NE. 0) THEN
    !$omp shared(Savn,Rhon,fsen,E_chi) &
    !$omp private(yyy,i1,i2,i3,gi,Nparam,Lparam) &    
    !$omp firstprivate(radialmod,ln_fse_min,x,y,z,nx11,nx21,nx31)
-   !$omp do schedule(guided,8)
+   !$omp do collapse(3) schedule(guided)
    DO yyy=1,yinyang
    DO i3=1,nx31
    DO i2=1,nx21
@@ -852,11 +881,11 @@ IF(radialmod .NE. 0) THEN
       IF(Rhon(gi) > 0 .AND. fsen(gi) >= ln_fse_min) THEN     
      
          IF(cartspher == 1) THEN
-                Nparam = 1D0/8D0*(Savn(1,1,gi)+Savn(3,3,gi))-0.25D0*Savn(1,3,gi)+0.5D0*Savn(5,5,gi)
-                Lparam = 0.5D0*(Savn(4,4,gi)+Savn(6,6,gi))
+                Nparam = 1D0/8D0*(Savn(v11,gi)+Savn(v33,gi))-0.25D0*Savn(v13,gi)+0.5D0*Savn(v55,gi)
+                Lparam = 0.5D0*(Savn(v44,gi)+Savn(v66,gi))
          ELSE
-                Nparam = 1D0/8D0*(Savn(1,1,gi)+Savn(2,2,gi))-0.25D0*Savn(1,2,gi)+0.5D0*Savn(6,6,gi)
-                Lparam = 0.5D0*(Savn(4,4,gi)+Savn(5,5,gi))
+                Nparam = 1D0/8D0*(Savn(v11,gi)+Savn(v22,gi))-0.25D0*Savn(v12,gi)+0.5D0*Savn(v66,gi)
+                Lparam = 0.5D0*(Savn(v44,gi)+Savn(v55,gi))
          END IF
          
          IF(radialmod > 1) THEN
@@ -868,7 +897,7 @@ IF(radialmod .NE. 0) THEN
             E_chi(gi) = Nparam/Lparam
 
             IF(E_chi(gi) < 0) THEN
-               print *,'Negative radial anisotropy : ',i1,i2,i3,E_chi(gi),Nparam,Lparam,Savn(1,1,gi),Savn(3,3,gi),Savn(1,3,gi),Savn(4,4,gi),Savn(5,5,gi),Savn(6,6,gi)
+               print *,'Negative radial anisotropy : ',i1,i2,i3,E_chi(gi),Nparam,Lparam,Savn(v11,gi),Savn(v33,gi),Savn(v13,gi),Savn(v44,gi),Savn(v55,gi),Savn(v66,gi)
                stop
             END IF
 
@@ -896,7 +925,7 @@ IF(azimod .NE. 0) THEN
    !$omp shared(Savn,Rhon,fsen,G) &
    !$omp private(i1,i2,i3,gi,Gc,Gs) &    
    !$omp firstprivate(azimod,ln_fse_min,x,y,z,nx11,nx21,nx31)
-   !$omp do schedule(guided,8)
+   !$omp do collapse(2) schedule(guided)
    DO i3=1,nx31
    DO i2=1,nx21
    DO i1=1,nx11
@@ -908,19 +937,19 @@ IF(azimod .NE. 0) THEN
          IF(azimod == 1) THEN
 
             IF(cartspher == 1) THEN
-               Gc = 0.5D0*(Savn(6,6,gi)-Savn(4,4,gi))
-               Gs = Savn(4,6,gi)
+               Gc = 0.5D0*(Savn(v66,gi)-Savn(v44,gi))
+               Gs = Savn(v46,gi)
             ELSE 
-               Gc = 0.5D0*(Savn(5,5,gi)-Savn(4,4,gi))
-               Gs = Savn(4,5,gi)
+               Gc = 0.5D0*(Savn(v55,gi)-Savn(v44,gi))
+               Gs = Savn(v45,gi)
             END IF
 
             G(gi) = (Gc**2 + Gs**2)**0.5d0
 
          ELSE
 
-            IF(cartspher == 1) G(gi) = 100d0*((Savn(6,6,gi)/Savn(4,4,gi))**0.5 - 1d0)
-            IF(cartspher == 2) G(gi) = 100d0*((Savn(5,5,gi)/Savn(4,4,gi))**0.5 - 1d0)
+            IF(cartspher == 1) G(gi) = 100d0*((Savn(v66,gi)/Savn(v44,gi))**0.5 - 1d0)
+            IF(cartspher == 2) G(gi) = 100d0*((Savn(v55,gi)/Savn(v44,gi))**0.5 - 1d0)
 
          END IF
 
@@ -933,6 +962,10 @@ IF(azimod .NE. 0) THEN
    !!! 3D
    ELSE
    
+   !Select the nodes
+   ALLOCATE(idx(nodenum*yinyang+1))
+
+   idx = 0
    azinum = 0
    DO yyy=1,yinyang
    DO i3=1,nx31
@@ -941,53 +974,49 @@ IF(azimod .NE. 0) THEN
 
       gi = nodenum*(yyy-1) + i1 + (i2-1)*y + (i3-1)*z
 
-      IF(yyy == 2) CALL yin2yang(X1(i1),X3(i3),lr,cr)
-
-      IF(yyy == 2 .AND. lr>X1(1) .AND. lr<X1(nx11) .AND. cr>X3(1) .AND. cr<X3(nx31)) THEN
-      ELSE
       IF(Rhon(gi) > 0 .AND. fsen(gi) >= ln_fse_min) THEN
+
          !Remove nodes of Yang grid falling in Yin grid domain
-
-         azinum = azinum + 1
-
-      END IF; END IF
-
-   END DO;END DO;END DO;END DO
-
-   !Add scale
-   azinum = azinum + 1
-
-   ALLOCATE(azimuthal(3,azinum),TIaxis(3,azinum),idx(azinum))
-
-   azimuthal = 0d0 ; TIaxis = 0d0 ; idx = 0
-
-   azinum = 0
-   DO yyy=1,yinyang
-   DO i3=1,nx31
-   DO i2=1,nx21
-   DO i1=1,nx11
-
-      gi = nodenum*(yyy-1) + i1 + (i2-1)*y + (i3-1)*z
-
-      IF(yyy == 2) CALL yin2yang(X1(i1),X3(i3),lr,cr)
-
-      IF(yyy == 2 .AND. lr>X1(1) .AND. lr<X1(nx11) .AND. cr>X3(1) .AND. cr<X3(nx31)) THEN
-      ELSE
-      IF(Rhon(gi) > 0 .AND. fsen(gi) >= ln_fse_min) THEN
+         IF(yyy == 2) THEN
+            CALL yin2yang(X1(i1),X3(i3),lr,cr)
+            IF(lr>X1(1) .AND. lr<X1(nx11) .AND. cr>X3(1) .AND. cr<X3(nx31)) CYCLE
+         END IF
 
          azinum = azinum + 1
          idx(azinum) = gi
 
+      END IF
+
+   END DO;END DO;END DO;END DO
+
+   !Add scale
+   ALLOCATE(azimuthal(3,azinum+1),TIaxis(3,azinum+1))
+
+   azimuthal = 0d0 ; TIaxis = 0d0
+
+   !$omp parallel do schedule(guided) &
+   !$omp private(n,gi,yyy,i1,i3,lr,cr,C6,perca,phi_a,percanis,perchexa,perctetra,percortho,percmono,perctri) &
+   !$omp private(Gc,Gs,G3D,phi,phi1,theta,phi2,acs,azi,j,k)
+   DO n=1,azinum
+
+         gi  = idx(n)
+         yyy = (gi-1)/nodenum + 1
+         i1  = MOD(gi-1,y) + 1
+         i3  = MOD(gi-1,nodenum)/z + 1
+
+         IF(yyy == 2) CALL yin2yang(X1(i1),X3(i3),lr,cr)
+
          !Find TI axis as most unique axis (see Browayes et al., 2004, GJI)
-         CALL DECSYM(Savn(:,:,gi),1,perca,phi_a,gi,percanis,perchexa,perctetra,percortho,percmono,perctri)
-         TIaxis(:,azinum) = perca*phi_a
+         CALL unpack21(Savn(:,gi),C6)
+         CALL DECSYM(C6,1,perca,phi_a,gi,percanis,perchexa,perctetra,percortho,percmono,perctri)
+         TIaxis(:,n) = perca*phi_a
 
          IF(cartspher == 1) THEN
-            Gc = 0.5D0*(Savn(6,6,gi)-Savn(4,4,gi))
-            Gs = Savn(4,6,gi)
+            Gc = 0.5D0*(Savn(v66,gi)-Savn(v44,gi))
+            Gs = Savn(v46,gi)
          ELSE
-            Gc = 0.5D0*(Savn(5,5,gi)-Savn(4,4,gi))
-            Gs = Savn(4,5,gi)
+            Gc = 0.5D0*(Savn(v55,gi)-Savn(v44,gi))
+            Gs = Savn(v45,gi)
          END IF
 
          G3D  = (Gc**2 + Gs**2)**0.5d0
@@ -998,13 +1027,13 @@ IF(azimod .NE. 0) THEN
          if(phi < 0) phi = phi + pi
          !Find horizontal length of the vector
          IF(cartspher == 1) THEN
-            azimuthal(1,azinum) = cos(phi)*G3D
-            azimuthal(2,azinum) = 0d0
-            azimuthal(3,azinum) = sin(phi)*G3D
+            azimuthal(1,n) = cos(phi)*G3D
+            azimuthal(2,n) = 0d0
+            azimuthal(3,n) = sin(phi)*G3D
          ELSE
-            azimuthal(1,azinum) = cos(phi)*G3D
-            azimuthal(2,azinum) = sin(phi)*G3D
-            azimuthal(3,azinum) = 0d0
+            azimuthal(1,n) = cos(phi)*G3D
+            azimuthal(2,n) = sin(phi)*G3D
+            azimuthal(3,n) = 0d0
 
             !This rotation is inverse to the one applied to the Lagrangian
             !particles (line 227) 
@@ -1015,23 +1044,22 @@ IF(azimod .NE. 0) THEN
 
             CALL rotmatrixZXZ(phi1,theta,phi2,acs)
 
-            azi(:) = azimuthal(:,azinum)
-            azimuthal(:,azinum) = 0d0
+            azi(:) = azimuthal(:,n)
+            azimuthal(:,n) = 0d0
             DO j=1,3; DO k=1,3
-               azimuthal(j,azinum) = azimuthal(j,azinum) + acs(j,k)*azi(k)
+               azimuthal(j,n) = azimuthal(j,n) + acs(j,k)*azi(k)
             END DO; END DO
 
-            azi(:) = TIaxis(:,azinum)
-            TIaxis(:,azinum) = 0d0
+            azi(:) = TIaxis(:,n)
+            TIaxis(:,n) = 0d0
             DO j=1,3; DO k=1,3
-               TIaxis(j,azinum) = TIaxis(j,azinum) + acs(j,k)*azi(k)
+               TIaxis(j,n) = TIaxis(j,n) + acs(j,k)*azi(k)
             END DO; END DO
 
          END IF
 
-      END IF; END IF
-
-   END DO;END DO;END DO;END DO
+   END DO
+   !$omp end parallel do
 
    !Add scale
    azinum = azinum + 1
@@ -1063,7 +1091,7 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. azimod > 0) THEN
    !$omp shared(vertices,X1,X2,X3) &
    !$omp private(i1,i2,i3,gi) &    
    !$omp firstprivate(cartspher,x,y,z,nx11,nx21,nx31)
-   !$omp do schedule(guided,8)
+   !$omp do collapse(2) schedule(guided)
    DO i3=1,nx31
    DO i2=1,nx21
    DO i1=1,nx11
@@ -1089,7 +1117,7 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. azimod > 0) THEN
    !$omp shared(connectivity) &
    !$omp private(i1,i2,i3,gi) &    
    !$omp firstprivate(x,y,z,yc,zc,nx11,nx21,nx31)
-   !$omp do schedule(guided,8)
+   !$omp do collapse(2) schedule(guided)
    DO i3=1,nx31-1
    DO i2=1,nx21-1
    DO i1=1,nx11-1
@@ -1522,7 +1550,7 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. azimod > 0) THEN
    !$omp shared(connectivity) &
    !$omp private(i1,i2,i3,gi) &    
    !$omp firstprivate(x,y,z,yc,zc,nx11,nx21,nx31)
-   !$omp do schedule(guided,8)
+   !$omp do collapse(2) schedule(guided)
    DO i3=1,nx31-1
    DO i2=1,nx21-1
    DO i1=1,nx11-1
@@ -1623,37 +1651,32 @@ IF(dimensions == 3 .AND. azimod > 0) THEN
 
    !Save grid
    ALLOCATE(xyz(3,azinum))
-   k = 1
-   DO yyy=1,yinyang
-   DO i3=1,nx31
-   DO i2=1,nx21
-   DO i1=1,nx11
+   DO k=1,azinum-1
 
-      gi = nodenum*(yyy-1) + i1 + (i2-1)*y + (i3-1)*z
+      gi  = idx(k)
+      yyy = (gi-1)/nodenum + 1
+      i1  = MOD(gi-1,y) + 1
+      i2  = MOD(gi-1,z)/y + 1
+      i3  = MOD(gi-1,nodenum)/z + 1
 
-      IF(gi == idx(k)) THEN
-
-         IF(cartspher == 1) THEN
-            xyz(1,k) = X1(i1)
-            xyz(2,k) = X2(i2)
-            xyz(3,k) = X3(i3)
-         ELSE IF(cartspher == 2) THEN
-            IF(yyy == 1) THEN
-               xyz(1,k)=X2(i2)*sin(X3(i3))*cos(X1(i1))
-               xyz(2,k)=X2(i2)*sin(X3(i3))*sin(X1(i1))
-               xyz(3,k)=X2(i2)*cos(X3(i3))
-            ELSE
-               CALL yin2yang(X1(i1),X3(i3),lr,cr)
-               xyz(1,k)=X2(i2)*sin(cr)*cos(lr)
-               xyz(2,k)=X2(i2)*sin(cr)*sin(lr)
-               xyz(3,k)=X2(i2)*cos(cr)
-            END IF
+      IF(cartspher == 1) THEN
+         xyz(1,k) = X1(i1)
+         xyz(2,k) = X2(i2)
+         xyz(3,k) = X3(i3)
+      ELSE IF(cartspher == 2) THEN
+         IF(yyy == 1) THEN
+            xyz(1,k)=X2(i2)*sin(X3(i3))*cos(X1(i1))
+            xyz(2,k)=X2(i2)*sin(X3(i3))*sin(X1(i1))
+            xyz(3,k)=X2(i2)*cos(X3(i3))
+         ELSE
+            CALL yin2yang(X1(i1),X3(i3),lr,cr)
+            xyz(1,k)=X2(i2)*sin(cr)*cos(lr)
+            xyz(2,k)=X2(i2)*sin(cr)*sin(lr)
+            xyz(3,k)=X2(i2)*cos(cr)
          END IF
-
-         k = k + 1
-
       END IF
-   END DO; END DO; END DO; END DO
+
+   END DO
 
    !Set scale
    G3D = 1.0
@@ -1743,83 +1766,64 @@ IF(dimensions == 3 .AND. azimod > 0) THEN
  
 10 END IF
 
+DEALLOCATE(Savn,Rhon,fsen,X1,X2,X3)
+
 END SUBROUTINE eulerian_output 
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! subroutine UPPERLEFT2D, calculation of upper left node                   !!!
+!!! subroutine upperleft, upper left node of the cell that contains a point !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE upperleft2D(x10,x20,i1,i2)
+   SUBROUTINE upperleft(X,nx,step,x0,i)
 
-   USE comvar
+   !Upper left node: smallest i such that X(i+1) >= x0, between 1 and nx-1.
+   !The first guess is exact for a regular grid, except for rounding errors
 
    IMPLICIT NONE
 
-   DOUBLE PRECISION :: x10,x20
+   INTEGER :: nx,i
+   DOUBLE PRECISION :: X(nx),step,x0
 
-   INTEGER :: i1,i2
+   i = MAX(1,MIN(nx-1,INT(MAX(0d0,MIN((x0-X(1))/step,DBLE(nx)))) + 1))
 
-   i1 = 1; i2 = 1
+   DO WHILE (i > 1)
+      IF(X(i) < x0) EXIT
+      i = i - 1
+   END DO
+   DO WHILE (i < nx-1)
+      IF(X(i+1) >= x0) EXIT
+      i = i + 1
+   END DO
 
-   DO WHILE (X1(i1) .GT. x10 .AND. i1 .GT. 1) ; i1 = i1-1 ; ENDDO
-   DO WHILE (X1(i1+1) .LT. x10 .AND. i1 .LT. nx11-1) ; i1 = i1+1 ; ENDDO
-
-   DO WHILE (X2(i2) .GT. x20 .AND. i2 .GT. 1) ; i2 = i2-1 ; ENDDO
-   DO WHILE (X2(i2+1) .LT. x20 .AND. i2 .LT. nx21-1) ; i2 = i2+1 ; ENDDO
-
-   RETURN
-
-   END SUBROUTINE upperleft2D
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! subroutine UPPERLEFT3D, calculation of upper left node                   !!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE upperleft3D(x10,x20,x30,i1,i2,i3)
-
-   USE comvar
-
-   IMPLICIT NONE
-
-   DOUBLE PRECISION :: x10,x20,x30
-
-   INTEGER :: i1,i2,i3
-
-   i1 = 1; i2 = 1; i3 = 1
-
-   DO WHILE (X1(i1) .GT. x10 .AND. i1 .GT. 1) ; i1 = i1-1 ; ENDDO
-   DO WHILE (X1(i1+1) .LT. x10 .AND. i1 .LT. nx11-1) ; i1 = i1+1 ; ENDDO
-
-   DO WHILE (X2(i2) .GT. x20 .AND. i2 .GT. 1) ; i2 = i2-1 ; ENDDO
-   DO WHILE (X2(i2+1) .LT. x20 .AND. i2 .LT. nx21-1) ; i2 = i2+1 ; ENDDO
-
-   DO WHILE (X3(i3) .GT. x30 .AND. i3 .GT. 1) ; i3 = i3-1 ; ENDDO
-   DO WHILE (X3(i3+1) .LT. x30 .AND. i3 .LT. nx31-1) ; i3 = i3+1 ; ENDDO
-
-   RETURN
-
-   END SUBROUTINE upperleft3D
-
+   END SUBROUTINE upperleft
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! subroutine interp, bilinear interpolation of a function                !!!
-!!! following the method given in Numerical Recipies, Press et al., p96    !!!
+!!! subroutine mark2node, (bi-/tri-)linear interpolation of the aggregates !!!
+!!! properties to the nodes of the tomographic grid                        !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    SUBROUTINE mark2node
 
    USE comvar
+   USE voigt21
    USE omp_lib
 
    IMPLICIT NONE
 
-   INTEGER :: i1,i2,i3,i,j,k,m,gi,gijk,x,y,z,tid,yyy,yyn,yydum
-   INTEGER, DIMENSION(26) :: surrnodes
-   ! indices of the UP-LEFT grid point closest to the considered point
+   INTEGER :: i1,i2,i3,i,j,k,m,n,gi,gj,gijk,x,y,z,yyy,yyn,yy,nnode
+   INTEGER :: nz3,nrow,nent,col2,col3,ir,nempty,nwarn
+   INTEGER :: shift(8)
+   ! position of the nodes of a cell with respect to the first one
 
-   DOUBLE PRECISION :: xx,yy,zz,w,w1,w2,w3,w4,lr,rr,cr,lr1,cr1
+   INTEGER, DIMENSION(:), ALLOCATABLE :: irowa,icell,first,list
+   ! irowa = row of cells along axis 1 that contains the aggregate (0 = outside of the grid)
+   ! icell = first node of the cell that contains the aggregate
+   ! list  = aggregates sorted by row; first = position of the first one of each row
+
+   DOUBLE PRECISION :: xx,zz,w(8),w1,w2,w3,w4,lr,rr,cr,lr1,cr1
    DOUBLE PRECISION, DIMENSION (:), ALLOCATABLE :: wt
-   ! finite strain = ln(longaxis/shortaxis)
+   DOUBLE PRECISION, DIMENSION (:,:), ALLOCATABLE :: xyz
+   ! normalised distances from the first node of the cell
 
 !	                   
 !	                   
@@ -1832,415 +1836,208 @@ END SUBROUTINE eulerian_output
 !	|  
 !	----- +X
 
-!Interpolate Sav to nodes
-yyy = yinyang
-ALLOCATE(wt(nodenum*yyy))
-Savn = 0 ; Rhon = 0; fsen = 0; wt = 0
-
-!!! 2D
-IF(dimensions == 2) THEN
-
-x=1
-y=nx11
-DO m=1,marknum0
-
-      IF(Sav(1,1,m) > 0d0) THEN
-      IF(mx1(m) >= n1first .AND. mx1(m) <= n1last) THEN
-      IF(mx2(m) >= n2first .AND. mx2(m) <= n2last) THEN
-
-      !Find nearest upper left node
-      CALL upperleft2D(mx1(m),mx2(m),i1,i2)
-
-      xx = (mx1(m)-X1(i1))/(X1(i1+1)-X1(i1))
-      IF(mx1(m) >= X1(nx11)) xx = 1d0
-      IF(xx > 1d0 .or. xx < 0d0) THEN
-      print *,'X',xx,mx1(m),X1(i1),X1(i1+1)-X1(i1)
-      stop
-      END IF
-
-      yy = (mx2(m)-X2(i2))/(X2(i2+1)-X2(i2))
-      IF(mx2(m) >= X2(nx21)) yy = 1d0
-      IF(yy > 1d0 .or. yy < 0d0) THEN
-      print *,'Y',yy,mx2(m),X2(i2),X2(i2+1)-X2(i2)
-      stop
-      END IF
-
-      gi = i1 + (i2-1)*y
-
-      !Node 1
-      w = (1d0-xx)*(1d0-yy)
-      Savn(:,:,gi      ) = Savn(:,:,gi      ) + Sav(:,:,m)*w;
-      Rhon(gi      ) = Rhon(gi      ) + rho(m)*w;
-      fsen(gi      ) = fsen(gi      ) + ln_fse(m)*w;
-      wt(gi) = wt(gi) + w
-      
-      !Node 2
-      w = xx*(1d0-yy)
-      Savn(:,:,gi+x    ) = Savn(:,:,gi+x    ) + Sav(:,:,m)*w;
-      Rhon(gi+x    ) = Rhon(gi+x    ) + rho(m)*w;
-      fsen(gi+x    ) = fsen(gi+x    ) + ln_fse(m)*w;
-      wt(gi+x) = wt(gi+x) + w
-
-      !Node 3
-      w = (1d0-xx)*yy
-      Savn(:,:,gi+y    ) = Savn(:,:,gi+y    ) + Sav(:,:,m)*w;
-      Rhon(gi+y    ) = Rhon(gi+y    ) + rho(m)*w;
-      fsen(gi+y    ) = fsen(gi+y    ) + ln_fse(m)*w;
-      wt(gi+y) = wt(gi+y) + w
-
-      !Node 4
-      w = xx*yy
-      Savn(:,:,gi+x+y  ) = Savn(:,:,gi+x+y  ) + Sav(:,:,m)*w;
-      Rhon(gi+x+y  ) = Rhon(gi+x+y  ) + rho(m)*w;
-      fsen(gi+x+y  ) = fsen(gi+x+y  ) + ln_fse(m)*w;
-      wt(gi+x+y) = wt(gi+x+y) + w
-
-      IF(wt(gi) < 0d0) THEN  
-      print *,gi,i1,i2,wt(gi)!,Sav(:,:,m)
-      END IF
-
-      END IF;END IF;END IF
-
-END DO
-
-!Normalization
-gi=0
-DO i=1,nodenum
-  IF(wt(i) > 0d0) THEN
-     Savn(:,:,i)=Savn(:,:,i)/wt(i)
-     Rhon(i)=Rhon(i)/wt(i)
-     fsen(i)=fsen(i)/wt(i)
-     gi=gi+1
-  ELSE
-     IF(reflectmod .EQ. 0) print *,'Empty node:',i
-  END IF
-END DO
-
-IF(0 == 1) THEN
-!For empty nodes, interpolate Savn, Rhon from surrounding nodes
-print *
-print *,'Interpolation for empty nodes is active !!!'
-
-DO i2=1,nx21
-DO i1=1,nx11
-     
-  gi = i1 + (i2-1)*y
-  IF(wt(gi) .eq. 0d0) THEN
-     !Find surrounding nodes
-     surrnodes = 0d0
-     !Node 1
-     IF(i1 < nx11 .AND. wt(gi+x) > 0) surrnodes(1) = gi + x
-     !Node 2
-     IF(i1 > 1 .AND. wt(gi-x) > 0) surrnodes(2) = gi - x
-     !Node 3
-     IF(i2 < nx21 .AND. wt(gi+y) > 0) surrnodes(3) = gi + y
-     !Node 4
-     IF(i2 > 1 .AND. wt(gi-y) > 0) surrnodes(4) = gi - y
-     !Node 5
-     IF(i1 < nx11 .AND. i2 > 1 .AND. wt(gi+x-y) > 0) surrnodes(7) = gi + x - y
-     !Node 6
-     IF(i1 < nx11 .AND. i2 < nx21 .AND. wt(gi+x+y) > 0) surrnodes(8) = gi + x + y
-     !Node 7 
-     IF(i1 > 1 .AND. i2 > 1 .AND. wt(gi-x-y) > 0) surrnodes(9) = gi - x - y
-     !Node 8 
-     IF(i1 > 1 .AND. i2 < nx21 .AND. wt(gi-x+y) > 0) surrnodes(10) = gi - x + y
-        
-     i = 0
-     DO j = 1,8  
-        IF(surrnodes(j) > 0) THEN
-        IF(wt(surrnodes(j)) > 0) THEN
-           i = i + 1
-           Savn(:,:,gi)=Savn(:,:,gi) + Savn(:,:,surrnodes(j))
-           Rhon(gi)=Rhon(gi) + Rhon(surrnodes(j))
-           fsen(gi)=fsen(gi) + fsen(surrnodes(j))
-        END IF 
-        END IF 
-    END DO
-
-    IF(i > 0) THEN
-       Savn(:,:,gi) = Savn(:,:,gi)/i
-       Rhon(gi) = Rhon(gi)/i
-       fsen(gi) = fsen(gi)/i
-    END IF
-    
-  END IF
-
-END DO
-END DO
-    
-END IF
-
-END IF
-
-!!! 3D
-IF(dimensions == 3) THEN
-
 x=1
 y=nx11
 z=nx11*nx21
 
-DO m=1,marknum
+nnode = 4 ; nz3 = 1
+IF(dimensions == 3) THEN
+   nnode = 8 ; nz3 = nx31-1
+END IF
 
-      lr = mx1(m) ; rr = mx2(m) ; cr = mx3(m)
+shift = (/0,x,y,x+y,z,x+z,y+z,x+y+z/)
 
-      IF(Sav(1,1,m) < 0d0 .AND. Sav(1,1,m) > 1d4) then
-      print *,m,lr,rr,cr,Sav(1,1,m)
-      read(*,*)
-      end if
+!Rows of cells along axis 1
+nrow = (nx21-1)*nz3*yinyang
 
-      IF(Sav(1,1,m) > 0d0 .AND. Sav(1,1,m) < 1d4) THEN
-      IF(lr >= n1first .AND. lr <= n1last) THEN
-      IF(rr >= n2first .AND. rr <= n2last) THEN
-      IF(cr >= n3first .AND. cr <= n3last) THEN
+!In Yin-Yang grids, aggregates can contribute to both grids 
+nent = marknum*yinyang
 
-      yydum = 1;
+ALLOCATE(irowa(nent),icell(nent),xyz(3,nent),first(nrow+1),list(nent))
+
+!!! Find the cell that contains each aggregate
+!$omp parallel do schedule(static) private(m,n,yyn,yyy,lr,rr,cr,lr1,cr1,i1,i2,i3)
+DO m = 1,marknum
+
+   DO yyn = 1,yinyang
+      irowa(m + (yyn-1)*marknum) = 0
+   END DO
+
+   lr = mx1(m) ; rr = mx2(m) ; cr = mx3(m)
+
+   IF(Sav(v11,m) <= 0d0) CYCLE
+   IF(lr < n1first .OR. lr > n1last) CYCLE
+   IF(rr < n2first .OR. rr > n2last) CYCLE
+   IF(dimensions == 3) THEN
+      IF(Sav(v11,m) >= 1d4) CYCLE
+      IF(cr < n3first .OR. cr > n3last) CYCLE
+   END IF
+
+   DO yyn = 1,yinyang
+
       yyy = mYY(m)
-      
-      DO yyn = 1,yinyang
 
-      !Check if possible to interpolate to YANG grid
+      !Check if possible to interpolate to the other grid
       IF(yyn == 2) THEN
-         yydum = 0
          CALL yin2yang(lr,cr,lr1,cr1)
-         IF(lr1 >= n1first .AND. lr1 <= n1last) THEN
-         IF(cr1 >= n3first .AND. cr1 <= n3last) THEN
-            yydum = 1
-            lr = lr1
-            cr = cr1
-            IF(yyy == 1) THEN
-               yyy = 2
-            ELSE
-               yyy = 1
-            END IF
-         END IF;END IF
+         IF(lr1 < n1first .OR. lr1 > n1last) CYCLE
+         IF(cr1 < n3first .OR. cr1 > n3last) CYCLE
+         lr = lr1 ; cr = cr1
+         yyy = 3 - yyy
       END IF
-      
-      IF(yydum > 0) THEN
+
+      n = m + (yyn-1)*marknum
 
       !Find nearest upper left node
-      CALL upperleft3D(lr,rr,cr,i1,i2,i3)
-
-      xx = (lr-X1(i1))/(X1(i1+1)-X1(i1))
-      if(lr >= X1(nx11)) xx = 1d0
-      if(xx > 1d0 .or. xx < 0d0) then
-      print *,'X',xx,lr,X1(i1),X1(i1+1)-X1(i1)
-      stop
-      end if
-
-      yy = (rr-X2(i2))/(X2(i2+1)-X2(i2))
-      if(rr >= X2(nx21)) yy = 1d0
-      if(yy > 1d0 .or. yy < 0d0) then
-      print *,'Y',yy,rr,X2(i2),X2(i2+1)-X2(i2)
-      stop
-      end if
-
-      zz = (cr-X3(i3))/(X3(i3+1)-X3(i3))
-      if(cr >= X3(nx31)) zz = 1d0
-      if(zz > 1d0 .or. zz < 0d0) then
-      print *,'Z',zz,cr,X3(i3),X3(i3+1)-X3(i3)
-      stop
-      end if
-      
-      gi = nodenum*(yyy-1) + i1 + (i2-1)*y + (i3-1)*z
-
-      !Node 1
-      w = (1d0-xx)*(1d0-yy)*(1d0-zz)
-      Savn(:,:,gi      ) = Savn(:,:,gi      ) + Sav(:,:,m)*w;
-      Rhon(gi      ) = Rhon(gi      ) + rho(m)*w;
-      fsen(gi      ) = fsen(gi      ) + ln_fse(m)*w;
-      wt(gi) = wt(gi) + w
-      
-      !Node 2
-      w = xx*(1d0-yy)*(1d0-zz)
-      Savn(:,:,gi+x    ) = Savn(:,:,gi+x    ) + Sav(:,:,m)*w;
-      Rhon(gi+x    ) = Rhon(gi+x    ) + rho(m)*w;
-      fsen(gi+x    ) = fsen(gi+x    ) + ln_fse(m)*w;
-      wt(gi+x) = wt(gi+x) + w
-
-      !Node 3
-      w = xx*(1d0-yy)*zz
-      Savn(:,:,gi+x+z  ) = Savn(:,:,gi+x+z  ) + Sav(:,:,m)*w;
-      Rhon(gi+x+z  ) = Rhon(gi+x+z  ) + rho(m)*w;
-      fsen(gi+x+z  ) = fsen(gi+x+z  ) + ln_fse(m)*w;
-      wt(gi+x+z) = wt(gi+x+z) + w
-
-      !Node 4
-      w = (1d0-xx)*(1d0-yy)*zz
-      Savn(:,:,gi+z    ) = Savn(:,:,gi+z    ) + Sav(:,:,m)*w;
-      Rhon(gi+z    ) = Rhon(gi+z    ) + rho(m)*w;
-      fsen(gi+z    ) = fsen(gi+z    ) + ln_fse(m)*w;
-      wt(gi+z) = wt(gi+z) + w
-
-      !Node 5
-      w = (1d0-xx)*yy*(1d0-zz)
-      Savn(:,:,gi+y    ) = Savn(:,:,gi+y    ) + Sav(:,:,m)*w;
-      Rhon(gi+y    ) = Rhon(gi+y    ) + rho(m)*w;
-      fsen(gi+y    ) = fsen(gi+y    ) + ln_fse(m)*w;
-      wt(gi+y) = wt(gi+y) + w
-
-      !Node 6
-      w = xx*yy*(1d0-zz)
-      Savn(:,:,gi+x+y  ) = Savn(:,:,gi+x+y  ) + Sav(:,:,m)*w;
-      Rhon(gi+x+y  ) = Rhon(gi+x+y  ) + rho(m)*w;
-      fsen(gi+x+y  ) = fsen(gi+x+y  ) + ln_fse(m)*w;
-      wt(gi+x+y) = wt(gi+x+y) + w
-
-      !Node 7
-      w = xx*yy*zz
-      Savn(:,:,gi+x+y+z) = Savn(:,:,gi+x+y+z) + Sav(:,:,m)*w;
-      Rhon(gi+x+y+z) = Rhon(gi+x+y+z) + rho(m)*w;
-      fsen(gi+x+y+z) = fsen(gi+x+y+z) + ln_fse(m)*w;
-      wt(gi+x+y+z) = wt(gi+x+y+z) + w
-
-      !Node 8
-      w = (1d0-xx)*yy*zz
-      Savn(:,:,gi+y+z  ) = Savn(:,:,gi+y+z  ) + Sav(:,:,m)*w;
-      Rhon(gi+y+z  ) = Rhon(gi+y+z  ) + rho(m)*w;
-      fsen(gi+y+z  ) = fsen(gi+y+z  ) + ln_fse(m)*w;
-      wt(gi+y+z) = wt(gi+y+z) + w
-
-      IF(wt(gi) < 0d0 .OR. Savn(1,1,gi)/wt(gi) > 1500 .OR. Rhon(gi)/wt(gi) < 100) THEN  
-      print *,gi,i1,i2,i3,wt(gi),Sav(1,1,m),Savn(1,1,gi)/wt(gi),rho(m),Rhon(gi)/wt(gi),X1(i1),X2(i2),X3(i3),lr,rr,cr,w
+      CALL upperleft(X1,nx11,nstepx1,lr,i1)
+      CALL upperleft(X2,nx21,nstepx2,rr,i2)
+      i3 = 1
+      xyz(1,n) = MAX(0d0,MIN(1d0,(lr-X1(i1))/(X1(i1+1)-X1(i1))))
+      xyz(2,n) = MAX(0d0,MIN(1d0,(rr-X2(i2))/(X2(i2+1)-X2(i2))))
+      xyz(3,n) = 0d0
+      IF(dimensions == 3) THEN
+         CALL upperleft(X3,nx31,nstepx3,cr,i3)
+         xyz(3,n) = MAX(0d0,MIN(1d0,(cr-X3(i3))/(X3(i3+1)-X3(i3))))
       END IF
 
-      END IF
+      icell(n) = nodenum*(yyy-1) + i1 + (i2-1)*y + (i3-1)*z
+      irowa(n) = i2 + (i3-1)*(nx21-1) + (yyy-1)*(nx21-1)*nz3
+
+   END DO
+
+END DO
+!$omp end parallel do
+
+!!! Sort the aggregates by row (counting sort)
+first = 0
+DO n = 1,nent
+   IF(irowa(n) > 0) first(irowa(n)+1) = first(irowa(n)+1) + 1
+END DO
+first(1) = 1
+DO i = 2,nrow+1
+   first(i) = first(i) + first(i-1)
+END DO
+DO n = 1,nent
+   IF(irowa(n) > 0) THEN
+      list(first(irowa(n))) = n
+      first(irowa(n)) = first(irowa(n)) + 1
+   END IF
+END DO
+DO i = nrow+1,2,-1
+   first(i) = first(i-1)
+END DO
+first(1) = 1
+
+DEALLOCATE(irowa)
+
+!!! Interpolate to the nodes
+!Rows processed at the same time never share a node: they differ by at least
+!two cells along axis 2 or 3. The result does not depend on the number of threads
+ALLOCATE(wt(nodenum*yinyang))
+
+!$omp parallel private(i,n,m,yyy,i2,i3,ir,gi,gj,j,k,w,col2,col3)
+
+!$omp do schedule(static)
+DO gi = 1,nodenum*yinyang
+   Savn(:,gi) = 0d0 ; Rhon(gi) = 0d0 ; fsen(gi) = 0d0 ; wt(gi) = 0d0
+END DO
+!$omp end do
+
+DO col3 = 1,2 ; DO col2 = 1,2
+
+   !$omp do collapse(3) schedule(dynamic)
+   DO yyy = 1,yinyang
+   DO i3 = col3,nz3,2
+   DO i2 = col2,nx21-1,2
+
+      ir = i2 + (i3-1)*(nx21-1) + (yyy-1)*(nx21-1)*nz3
+
+      DO i = first(ir),first(ir+1)-1
+
+         n  = list(i)
+         m  = n
+         IF(m > marknum) m = m - marknum
+         gi = icell(n)
+
+         w(1) = (1d0-xyz(1,n))*(1d0-xyz(2,n))
+         w(2) =      xyz(1,n) *(1d0-xyz(2,n))
+         w(3) = (1d0-xyz(1,n))*     xyz(2,n)
+         w(4) =      xyz(1,n) *     xyz(2,n)
+         IF(nnode == 8) THEN
+            w(5:8) = w(1:4)*xyz(3,n)
+            w(1:4) = w(1:4)*(1d0-xyz(3,n))
+         END IF
+
+         DO j = 1,nnode
+            gj = gi + shift(j)
+            !$omp simd
+            DO k = 1,21
+               Savn(k,gj) = Savn(k,gj) + Sav(k,m)*w(j)
+            END DO
+            Rhon(gj) = Rhon(gj) + rho(m)*w(j)
+            fsen(gj) = fsen(gj) + ln_fse(m)*w(j)
+            wt(gj)   = wt(gj)   + w(j)
+         END DO
 
       END DO
 
-      END IF;END IF;END IF;END IF
+   END DO ; END DO ; END DO
+   !$omp end do
 
+END DO ; END DO
+
+!$omp end parallel
+
+DEALLOCATE(icell,xyz,first,list)
+
+!!! Normalization
+nempty = 0 ; nwarn = 0
+!$omp parallel do schedule(static) reduction(+:nempty,nwarn)
+DO gi = 1,nodenum*yinyang
+   IF(wt(gi) > 0d0) THEN
+      Savn(:,gi) = Savn(:,gi)/wt(gi)
+      Rhon(gi) = Rhon(gi)/wt(gi)
+      fsen(gi) = fsen(gi)/wt(gi)
+      IF(Savn(v11,gi) > 1500d0 .OR. Rhon(gi) < 100d0) nwarn = nwarn + 1
+   ELSE
+      nempty = nempty + 1
+   END IF
 END DO
+!$omp end parallel do
 
-!Normalization
-gi=0
-do i=1,nodenum*yinyang
-  if(wt(i) .gt. 0d0) THEN
-     Savn(:,:,i)=Savn(:,:,i)/wt(i)
-     Rhon(i)=Rhon(i)/wt(i)
-     fsen(i)=fsen(i)/wt(i)
-     gi=gi+1
-  ELSE
-     if(reflectmod .EQ. 0) print *,'Empty node:',i
-  end if
-end do
+IF(nempty > 0 .AND. reflectmod == 0) THEN
+   write(*,'(a,i0,a,i0)') ' Empty nodes: ',nempty,' of ',nodenum*yinyang
+   write(*,*)
+END IF
+IF(nwarn > 0 .AND. dimensions == 3) THEN
+   write(*,'(a,i0)') ' WARNING: nodes with C11 > 1500 GPa or density < 100 kg/m3: ',nwarn
+   write(*,*)
+END IF
 
-if(0 == 1) then
-!For empty nodes, interpolate Savn, Rhon from surrounding nodes
-print *
-print *,'Interpolation for empty nodes is active !!!'
-print *
+DEALLOCATE(wt)
 
-do yyy=1,yinyang
-do i3=1,nx31
-do i2=1,nx21
-do i1=1,nx11
-     
-  gi = nodenum*(yyy-1) + i1 + (i2-1)*y + (i3-1)*z
+!!! Boundary nodes of Yin-Yang grid: interpolated from the other grid
+IF(yinyang > 1) THEN
 
-  if(wt(gi) .eq. 0d0) THEN
-     !Find surrounding nodes
-     surrnodes = 0d0
-     !Node 1
-     if(i1 .lt. nx11 .and. wt(gi+x)>0) surrnodes(1) = gi + x
-     !Node 2
-     if(i1 .gt. 1 .and. wt(gi-x)>0) surrnodes(2) = gi - x
-     !Node 3
-     if(i2 .lt. nx21 .and. wt(gi+y)>0) surrnodes(3) = gi + y
-     !Node 4
-     if(i2 .gt. 1 .and. wt(gi-y)>0) surrnodes(4) = gi - y
-     !Node 5
-     if(i3 .lt. nx31 .and. wt(gi+z)>0) surrnodes(5) = gi + z
-     !Node 6
-     if(i3 .gt. 1 .and. wt(gi-z)>0) surrnodes(6) = gi - z
-     !Node 7
-     if(i1 .lt. nx11 .and. i2 .gt. 1 .and. wt(gi+x-y)>0) surrnodes(7) = gi + x - y
-     !Node 8
-     if(i1 .lt. nx11 .and. i2 .lt. nx21 .and. wt(gi+x+y)>0) surrnodes(8) = gi + x + y
-     !Node 9 
-     if(i1 .gt. 1 .and. i2 .gt. 1 .and. wt(gi-x-y)>0) surrnodes(9) = gi - x - y
-     !Node 10
-     if(i1 .gt. 1 .and. i2 .lt. nx21 .and. wt(gi-x+y)>0) surrnodes(10) = gi - x + y
-     !Node 11
-     if(i1 .lt. nx11 .and. i2 .gt. 1 .and. i3 .lt. nx31 .and. wt(gi+x-y+z)>0) surrnodes(11) = gi + x - y + z
-     !Node 12
-     if(i1 .lt. nx11 .and. i2 .lt. nx21 .and. i3 .lt. nx31 .and. wt(gi+x+y+z)>0) surrnodes(12) = gi + x + y + z
-     !Node 13
-     if(i1 .gt. 1 .and. i2 .gt. 1 .and. i3 .lt. nx31 .and. wt(gi-x-y+z)>0) surrnodes(13) = gi - x - y + z
-     !Node 14
-     if(i1 .gt. 1 .and. i2 .lt. nx21 .and. i3 .lt. nx31 .and. wt(gi-x+y+z)>0) surrnodes(14) = gi - x + y + z
-     !Node 15
-     if(i1 .lt. nx11 .and. i3 .gt. 1 .and. wt(gi+x-z)>0) surrnodes(15) = gi + x - z
-     !Node 16
-     if(i1 .lt. nx11 .and. i3 .lt. nx31 .and. wt(gi+x+z)>0) surrnodes(16) = gi + x + z
-     !Node 17
-     if(i1 .gt. 1 .and. i3 .gt. 1 .and. wt(gi-x-z)>0) surrnodes(17) = gi - x - z
-     !Node 18
-     if(i1 .gt. 1 .and. i3 .lt. nx31 .and. wt(gi-x+z)>0) surrnodes(18) = gi - x + z
-     !Node 19
-     if(i2 .lt. nx21 .and. i3 .gt. 1 .and. wt(gi+y-z)>0) surrnodes(19) = gi + y - z
-     !Node 20
-     if(i2 .lt. nx21 .and. i3 .lt. nx31 .and. wt(gi+y+z)>0) surrnodes(20) = gi + y + z
-     !Node 21
-     if(i2 .gt. 1 .and. i3 .gt. 1 .and. wt(gi-y-z)>0) surrnodes(21) = gi - y - z
-     !Node 22
-     if(i2 .gt. 1 .and. i3 .lt. nx31 .and. wt(gi-y+z)>0) surrnodes(22) = gi - y + z
-     !Node 23
-     if(i1 .lt. nx11 .and. i2 .gt. 1 .and. i3 .gt. 1 .and. wt(gi+x-y-z)>0) surrnodes(23) = gi + x - y - z
-     !Node 24
-     if(i1 .lt. nx11 .and. i2 .lt. nx21 .and. i3 .gt. 1 .and. wt(gi+x+y-z)>0) surrnodes(24) = gi + x + y - z
-     !Node 25
-     if(i1 .gt. 1 .and. i2 .gt. 1 .and. i3 .gt. 1 .and. wt(gi-x-y-z)>0) surrnodes(25) = gi - x - y - z
-     !Node 26
-     if(i1 .gt. 1 .and. i2 .lt. nx21 .and. i3 .gt. 1 .and. wt(gi-x+y-z)>0) surrnodes(26) = gi - x + y - z
-        
-     i = 0
-     do j = 1,26 
-        if(surrnodes(j) .gt. 0) then
-        if(wt(surrnodes(j)) .gt. 0) then
-           i = i + 1
-           Savn(:,:,gi)=Savn(:,:,gi) + Savn(:,:,surrnodes(j))
-           Rhon(gi)=Rhon(gi) + Rhon(surrnodes(j))
-           fsen(gi)=fsen(gi) + fsen(surrnodes(j))
-        end if 
-        end if 
-    end do
+DO yyy = 1,yinyang
 
-    if(i .gt. 0) then
-       Savn(:,:,gi) = Savn(:,:,gi)/i
-       Rhon(gi) = Rhon(gi)/i
-       fsen(gi) = fsen(gi)/i
-    end if
+   yy = 3 - yyy
+
+   !$omp parallel do collapse(2) schedule(static) &
+   !$omp private(i1,i2,i3,i,k,gi,gijk,lr,cr,xx,zz,w1,w2,w3,w4)
+   DO i3 = 1,nx31
+   DO i2 = 1,nx21
+   DO i1 = 1,nx11
     
-  end if
-
-end do
-end do
-end do
-end do
-    
-end if
-
-!Boundary nodes of Yin-Yang grid
-if(yinyang > 1) THEN
-
-do yyy=1,yinyang
-do i3=1,nx31
-do i2=1,nx21
-do i1=1,nx11
-    
-   if(i1 == 1 .OR. i1 == nx11 .OR. i3 == 1 .OR. i3 == nx31) THEN
+      IF(i1 == 1 .OR. i1 == nx11 .OR. i3 == 1 .OR. i3 == nx31) THEN
 
       gi = nodenum*(yyy-1) + i1 + (i2-1)*y + (i3-1)*z
 
       CALL yin2yang(X1(i1),X3(i3),lr,cr)
-      IF(yyy == 1) THEN
-         yy = 2
-      ELSE
-         yy = 1
-      END IF
      
       !Find nearest upper left node
-      CALL upperleft3D(lr,X2(i2),cr,i,j,k)
+      CALL upperleft(X1,nx11,nstepx1,lr,i)
+      CALL upperleft(X3,nx31,nstepx3,cr,k)
 
       xx = (lr-X1(i))/(X1(i+1)-X1(i))
       if(lr >= X1(nx11)) xx = 1d0
@@ -2256,70 +2053,51 @@ do i1=1,nx11
       stop
       end if
       
-      j = i2
-      gijk = nodenum*(yy-1) + i + (j-1)*y + (k-1)*z
+      gijk = nodenum*(yy-1) + i + (i2-1)*y + (k-1)*z
 
-      !Node 1
+      !Weights
       w1 = (1d0-xx)*(1d0-zz)
       w2 =      xx *(1d0-zz)
       w3 = (1d0-xx)* zz 
       w4 =      xx * zz 
 
-      Savn(:,:,gi) = Savn(:,:,gijk  )*w1 + Savn(:,:,gijk+x  )*w2 + &
-                     Savn(:,:,gijk+z)*w3 + Savn(:,:,gijk+x+z)*w4     
-      Rhon(    gi) = Rhon(    gijk  )*w1 + Rhon(    gijk+x  )*w2 + &
-                     Rhon(    gijk+z)*w3 + Rhon(    gijk+x+z)*w4     
-      fsen(    gi) = fsen(    gijk  )*w1 + fsen(    gijk+x  )*w2 + &
-                     fsen(    gijk+z)*w3 + fsen(    gijk+x+z)*w4     
+      Savn(:,gi) = Savn(:,gijk  )*w1 + Savn(:,gijk+x  )*w2 + &
+                   Savn(:,gijk+z)*w3 + Savn(:,gijk+x+z)*w4     
+      Rhon(  gi) = Rhon(  gijk  )*w1 + Rhon(  gijk+x  )*w2 + &
+                   Rhon(  gijk+z)*w3 + Rhon(  gijk+x+z)*w4     
+      fsen(  gi) = fsen(  gijk  )*w1 + fsen(  gijk+x  )*w2 + &
+                   fsen(  gijk+z)*w3 + fsen(  gijk+x+z)*w4     
 
-  end if
+      END IF
 
-end do
-end do
-end do
-end do
+   END DO ; END DO ; END DO
+   !$omp end parallel do
 
-end if
-!End Boundary nodes of Yin-Yang grid
-
-DEALLOCATE(wt)
+END DO
 
 END IF
-!END 3D
-
-RETURN
+!End Boundary nodes of Yin-Yang grid
 
 END SUBROUTINE mark2node
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! P- and S-wave moduli along the direction of the incoming wave (qhat)   !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
 SUBROUTINE SLOWNESS(gi,PwaveMod,SwaveMod)
    
 USE comvar
+USE voigt21
 
 IMPLICIT NONE
   
-INTEGER :: ti(1),gi,i,j,k,ll
+INTEGER :: ti(1),gi,j
 DOUBLE PRECISION :: PwaveMod,SwaveMod
-DOUBLE PRECISION, DIMENSION(3) :: n,evals,evals0 
-DOUBLE PRECISION, DIMENSION(3,3) :: mtens,evects,evects0
-DOUBLE PRECISION, DIMENSION(3,3,3,3) :: c
-
-CALL TENS4(Savn(:,:,gi),c)
+DOUBLE PRECISION, DIMENSION(3) :: evals,evals0 
+DOUBLE PRECISION, DIMENSION(3,3) :: mtens,evects0
 
 !Christoffel tensor
-mtens = 0d0
-DO i = 1 , 3
-   DO j = 1 , 3
-      DO k = 1 , 3
-         DO ll = 1 , 3
-            mtens(i,k) = mtens(i,k) + c(i,j,k,ll)*qhat(j)*qhat(ll)
-         END DO
-      END DO
-   END DO
-END DO
-!   print *,mtens
+CALL christoffel(Savn(:,gi),qhat,mtens)
 
 !Find 3 wave moduli
 CALL DSYEVQ3(mtens,evects0,evals0)
@@ -2327,7 +2105,6 @@ CALL DSYEVQ3(mtens,evects0,evals0)
 !Sort from smallest to biggest
 DO j = 1,3
    ti = MINLOC(evals0)
-   evects(:,j) = evects0(:,ti(1))
    evals(j) = evals0(ti(1))
    evals0(ti(1))= 1d60
 END DO
@@ -2342,27 +2119,3 @@ END SUBROUTINE SLOWNESS
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-SUBROUTINE PSwavemod(C0,Pwavemod,Swavemod)
-   
-USE comvar
-
-IMPLICIT NONE
-  
-DOUBLE PRECISION, DIMENSION(6,6), intent(in)  :: C0                    
-DOUBLE PRECISION,                 intent(out) :: PwaveMod,SwaveMod
-DOUBLE PRECISION, DIMENSION(21)               :: XE              
-
-XE = 0d0
-CALL V21D(C0,XE)
-
-PwaveMod = 3D0/15D0*(XE(1)+XE(2)+XE(3))+sqrt(2D0)/15D0*(XE(4)+XE(5)+XE(6))+2D0/15D0*(XE(7)+XE(8)+XE(9))
-SwaveMod = (2D0/15D0*(XE(1)+XE(2)+XE(3))-sqrt(2D0)/15D0*(XE(4)+XE(5)+XE(6))+1D0/5D0*(XE(7)+XE(8)+XE(9)))/2
-
-RETURN
-
-END SUBROUTINE PSwavemod
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-

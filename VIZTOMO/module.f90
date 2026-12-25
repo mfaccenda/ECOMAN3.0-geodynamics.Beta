@@ -79,7 +79,7 @@
 
 !!! D-REX_S aggregates distribution and properties   
 
-   INTEGER :: marknum,marknum0 !! number of markers
+   INTEGER :: marknum !! number of markers
    DOUBLE PRECISION :: mx1min,mx2min,mx3min     
    DOUBLE PRECISION :: mx1max,mx2max,mx3max     
    DOUBLE PRECISION :: mx1stp,mx2stp,mx3stp
@@ -117,8 +117,10 @@
  
 !!! Min/max Vp,dVs   
 
-   INTEGER degstp,nxy,nz
-   DOUBLE PRECISION, DIMENSION(:,:), ALLOCATABLE :: phix,phiy,phiz
+   INTEGER :: ndir !! number of propagation directions
+   DOUBLE PRECISION, DIMENSION(:,:), ALLOCATABLE :: dirn,dirp
+   ! dirn = unit vectors of the propagation directions
+   ! dirp = products of their components: xx,yy,zz,yz,xz,xy
 
 !!! Elastic tensor 
 
@@ -126,21 +128,23 @@
    DOUBLE PRECISION, DIMENSION(6,6) :: dS0dp5,dS0dt5,mandel_scale
    INTEGER, DIMENSION(3,3) :: ijkl ! tensor of indices to form Cijkl from Sij
    INTEGER, DIMENSION(6) :: l1,l2 ! tensot of indices to form Sij from Cijkl
-   DOUBLE PRECISION, DIMENSION (:,:,:), ALLOCATABLE :: Sav,Savn,Sav0
+   DOUBLE PRECISION, DIMENSION (:,:), ALLOCATABLE :: Sav,Savn,Sav0
+   ! elastic tensors of aggregates and nodes, 21 moduli (see voigt21.f90)
    DOUBLE PRECISION, DIMENSION (:), ALLOCATABLE :: Rhon,fsen       
    DOUBLE PRECISION, DIMENSION (:), ALLOCATABLE :: Tk, Pa
-   DOUBLE PRECISION ,DIMENSION(:,:), ALLOCATABLE :: X1save
-   ! stiffness matrix
    INTEGER :: size3, size ! size = size3^3
 
 !!! SPO parameters
 
-   INTEGER :: spomod,ptmod,meltspomod,spograinmod,sporockmod,numminermax,numminer(5),rocknum=5
+   INTEGER :: spomod,ptmod,meltspomod,spograinmod,sporockmod,numminer(5),rocknum=5
    DOUBLE PRECISION :: volfractrock(5),ro_back,ro_incl,phi_spo
    CHARACTER(200) :: meltfilename
-   INTEGER :: thetanum,phinum
-   DOUBLE PRECISION :: Vstp,Vmax,stp,esa(3)
-   DOUBLE PRECISION, DIMENSION (:), ALLOCATABLE :: thetaspo,phispo,meltmark 
+   INTEGER :: ndem !! number of directions for the DEM model
+   DOUBLE PRECISION :: Vstp,Vmax,esa(3)
+   DOUBLE PRECISION, DIMENSION (:), ALLOCATABLE :: meltmark 
+   DOUBLE PRECISION, DIMENSION(:,:), ALLOCATABLE :: demx,demw
+   ! demx = products of the components of the DEM directions: xx,yy,zz,yz,xz,xy
+   ! demw = the same products multiplied by the normalised weight of the direction
    DOUBLE PRECISION, DIMENSION(3,3) :: kron ! tensor of indices to form Cijkl from Sij
    DOUBLE PRECISION, DIMENSION(6,6) :: Cback,Cinc
    DOUBLE PRECISION, DIMENSION(3,3,3,3) :: Is,Id 
@@ -151,8 +155,6 @@
 !!! Density,Vp,Vs thermodynamic databases
 
    INTEGER :: tnum,pnum,ptnum
-   DOUBLE PRECISION, DIMENSION(:,:,:), ALLOCATABLE :: rhorock,vsrock,vprock,srock
-   DOUBLE PRECISION, DIMENSION(:,:,:,:), ALLOCATABLE :: rhominer,vsminer,vpminer,volfractminer
    !HeFESTo
 
    INTEGER :: tknum,pbnum

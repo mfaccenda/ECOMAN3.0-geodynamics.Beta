@@ -121,7 +121,11 @@ DO t = Tinit , Tend, Tstep
 
    END IF
 
-DEALLOCATE(mx1,mx2,mx3,mYY,rho,ln_fse,Sav,Fij,mtk,mpgpa,rocktype,Rotm,amin,amed,amax)
+!Already freed by eulerian_output when the Eulerian grid is active
+IF(ALLOCATED(mx1)) DEALLOCATE(mx1,mx2,mx3,mYY,ln_fse)
+IF(ALLOCATED(Sav)) DEALLOCATE(rho,Sav)
+IF(ALLOCATED(mtk)) DEALLOCATE(mtk,mpgpa)
+DEALLOCATE(rocktype,Rotm,amin,amed,amax)
 DEALLOCATE(X1n,X2n,X3n)
 
 END DO
@@ -310,8 +314,6 @@ END SUBROUTINE read_infos
 
    CALL loadsave_integer(1,1,group_id,1,H5T_NATIVE_INTEGER,dum_int(1:1),'marknum',0)
    marknum = dum_int(1)
-   marknum0 = marknum
-   IF (reflectmod /= 0) marknum0 = marknum * 2
 
    !Lagrangian aggregates domain in DREX_S
    CALL loadsave_double(0,1,group_id,3,H5T_NATIVE_DOUBLE,datadb(1:3),'mxstp',0)
@@ -327,9 +329,9 @@ END SUBROUTINE read_infos
    mx2max = datadb(2)
    mx3max = datadb(3)
 
-   ALLOCATE(rocktype(marknum0),mx1(marknum0),mx2(marknum0),mx3(marknum0),Fij(3,3,marknum0))
-   ALLOCATE(ln_fse(marknum0),Rotm(3,3,marknum0),amin(marknum0),amed(marknum0),amax(marknum0))
-   ALLOCATE(mYY(marknum0))
+   ALLOCATE(rocktype(marknum),mx1(marknum),mx2(marknum),mx3(marknum),Fij(3,3,marknum))
+   ALLOCATE(ln_fse(marknum),Rotm(3,3,marknum),amin(marknum),amed(marknum),amax(marknum))
+   ALLOCATE(mYY(marknum))
    
    CALL loadsave_integer(0,1,group_id,marknum,H5T_NATIVE_INTEGER,rocktype(1:marknum),'rocktype',0)
    CALL loadsave_double(0,1,group_id,marknum,H5T_NATIVE_DOUBLE,mx1,'mx1',0)
@@ -371,7 +373,7 @@ END SUBROUTINE read_infos
 
    IF(fsemod == 0) THEN
 
-   ALLOCATE(rho(marknum0),mtk(marknum0),mpgpa(marknum0),X1save(21,marknum0),Sav(6,6,marknum0))
+   ALLOCATE(rho(marknum),mtk(marknum),mpgpa(marknum),Sav(21,marknum))
 
    CALL loadsave_double(0,1,group_id,marknum,H5T_NATIVE_DOUBLE,rho,'rho',0)
 
@@ -389,54 +391,10 @@ END SUBROUTINE read_infos
    IF(ptmod > 0) CALL loadsave_double(0,1,group_id,marknum,H5T_NATIVE_DOUBLE,mtk,'mtk',0)
    IF(ptmod > 0) CALL loadsave_double(0,1,group_id,marknum,H5T_NATIVE_DOUBLE,mpgpa,'mpgpa',0)
 
-   !Sav(GPa)
+   !Sav(GPa): only 21 elastic moduli
    dum_int(1)=21
    dum_int(2)=marknum
-   CALL loadsave_double(0,2,group_id,dum_int(1:2),H5T_NATIVE_DOUBLE,X1save,'Sav',0)
-
-   DO m = 1, marknum
-
-       !Save elastic tensor: only 21 elastic moduli
-       Sav(1,1,m) = X1save(1,m)
-       Sav(2,2,m) = X1save(2,m)
-       Sav(3,3,m) = X1save(3,m)
-       Sav(2,3,m) = X1save(4,m)
-       Sav(3,2,m) = X1save(4,m)
-       Sav(1,3,m) = X1save(5,m)
-       Sav(3,1,m) = X1save(5,m)
-       Sav(1,2,m) = X1save(6,m)
-       Sav(2,1,m) = X1save(6,m)
-       Sav(4,4,m) = X1save(7,m)
-       Sav(5,5,m) = X1save(8,m)
-       Sav(6,6,m) = X1save(9,m)
-       Sav(1,4,m) = X1save(10,m)
-       Sav(4,1,m) = X1save(10,m)
-       Sav(2,5,m) = X1save(11,m)
-       Sav(5,2,m) = X1save(11,m)
-       Sav(3,6,m) = X1save(12,m)
-       Sav(6,3,m) = X1save(12,m)
-       Sav(3,4,m) = X1save(13,m)
-       Sav(4,3,m) = X1save(13,m)
-       Sav(1,5,m) = X1save(14,m)
-       Sav(5,1,m) = X1save(14,m)
-       Sav(2,6,m) = X1save(15,m)
-       Sav(6,2,m) = X1save(15,m)
-       Sav(2,4,m) = X1save(16,m)
-       Sav(4,2,m) = X1save(16,m)
-       Sav(3,5,m) = X1save(17,m)
-       Sav(5,3,m) = X1save(17,m)
-       Sav(1,6,m) = X1save(18,m)
-       Sav(6,1,m) = X1save(18,m)
-       Sav(5,6,m) = X1save(19,m)
-       Sav(6,5,m) = X1save(19,m)
-       Sav(4,6,m) = X1save(20,m)
-       Sav(6,4,m) = X1save(20,m)
-       Sav(4,5,m) = X1save(21,m)
-       Sav(5,4,m) = X1save(21,m)
-
-   END DO
-
-   DEALLOCATE(X1save)
+   CALL loadsave_double(0,2,group_id,dum_int(1:2),H5T_NATIVE_DOUBLE,Sav,'Sav',0)
 
    END IF
 
@@ -505,6 +463,9 @@ END SUBROUTINE read_infos
 
 !$omp end do
 !$omp end parallel
+
+   !Only the semiaxes of the FSE are used from now on
+   DEALLOCATE(Fij)
 
    END SUBROUTINE fsecalc   
 
