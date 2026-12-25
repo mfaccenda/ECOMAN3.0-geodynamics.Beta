@@ -44,11 +44,15 @@
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! subroutine STRAIN - Calculation of strain along pathlines              !!!
+!!!                                                                        !!!
+!!! The rates of crystal rotation and grain boundary migration (formerly   !!!
+!!! deriv) are in module fabric, the storage of the fabrics in fabstore    !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    SUBROUTINE strain(tid,m,fractdisl)
 
    USE comvar 
+   USE fabstore
    USE omp_lib
 
    IMPLICIT NONE
@@ -56,31 +60,49 @@
    INTEGER, intent(in) :: m,tid
    DOUBLE PRECISION, intent(in) :: fractdisl
 
-   INTEGER :: j,j1,j2,nnum,N_strain
+   INTEGER :: nnum,N_strain,irot
    ! loop counters
 
-   DOUBLE PRECISION :: dt_strain,dt_straintot,dt_straindiff
+   DOUBLE PRECISION :: dt_straintot
    ! time spent on a given point of the streamline and DRex time step
 
-   DOUBLE PRECISION, DIMENSION(3,3) :: fse,fsei,fse0,fsediff,Q,fseacs,fseacs0
-   DOUBLE PRECISION, DIMENSION(3) :: evals,evals0
-   ! local finite deformation tensor
+   DOUBLE PRECISION, DIMENSION(3,3) :: ll,fse,fse0,Q
+   ! local velocity gradient and finite deformation tensors
 
-   DOUBLE PRECISION, DIMENSION(3,3) :: kfse1,kfse2,kfse3,kfse4
-   ! RGK intermediates for Finite Strain Ellipsoid
+   REAL(wk) :: ew(6),om(3),h
+   ! strain rate, half vorticity and strain increment normalised by the reference strain rate
 
-   DOUBLE PRECISION, DIMENSION(nboxnum) :: dotodf,dotodf_ens,odfi,odfi_ens
-   DOUBLE PRECISION, DIMENSION(nboxnum) :: kodf1,kodf2,kodf3,kodf4
-   DOUBLE PRECISION, DIMENSION(nboxnum) :: kodf1_ens,kodf2_ens,kodf3_ens,kodf4_ens
-   ! intermediates for odf
+   REAL(wk), DIMENSION(size,4) :: qol,qen
+   REAL(wk), DIMENSION(size) :: fol,fen
+   ! orientations and volume fractions of the main and minor phases
 
-   DOUBLE PRECISION, DIMENSION(nboxnum,3,3) :: dotacs,dotacs_ens,acsi,acsi_ens
-   DOUBLE PRECISION, DIMENSION(nboxnum,3,3) :: kac1,kac2,kac3,kac4
-   DOUBLE PRECISION, DIMENSION(nboxnum,3,3) :: kac1_ens,kac2_ens,kac3_ens,kac4_ens
-   ! intermediates for matrix of direction cosine
+   LOGICAL :: lpo,minor,changed,ok
 
 !!! ODFTEX
-   IF(texmod>0) CALL ODFDRX(0,tid,m,fractdisl,odfi,dotodf,acsi,dotacs)
+   IF(texmod>0) CALL odftex_step(tid,m,fractdisl)
+
+!!! Local copies: l and e are shared among threads
+   ll = l(tid,:,:)
+   ew = REAL((/ e(tid,1,1),e(tid,2,2),e(tid,3,3),e(tid,2,3),e(tid,1,3),e(tid,1,2) /)/epsnot(tid),wk)
+   om = REAL((/ ll(3,2)-ll(2,3),ll(1,3)-ll(3,1),ll(2,1)-ll(1,2) /)/epsnot(tid)/2d0,wk)
+
+!!! Compute fabric for two-phase mantle aggregates, except lower transition zone as ringwoodite and majoritic garnet are almost isotropic
+!!! Compute fabric for both phases for upper mantle aggregates   
+   lpo = texmod == 0 .AND. fsemod == 0 .AND. rocktype(m) /= 3
+
+!!! Option: accumulate small strain increments
+   IF(lpo .AND. dsmerge > 0d0) THEN
+      IF(dt*epsnot(tid) <= 1d-2) THEN
+         CALL strain_accumulate
+         RETURN
+      END IF
+      CALL strain_flush(m)
+   END IF
+
+   minor = lpo .AND. rocktype(m) == 1 .AND. Xol(1) < 1d0
+   changed = .FALSE.
+   IF(lpo) CALL fab_get(1,m,qol,fol)
+   IF(minor) CALL fab_get(2,m,qen,fen)
 
 !! time stepping for LPO calculation
    dt_straintot = MIN(dt,1d-2/epsnot(tid))
@@ -89,7 +111,7 @@
    N_strain = NINT(dt/dt_straintot)
 
 !!! Account for time left over
-   IF(N_strain > 1 .AND. dt - REAL(N_strain)*dt_straintot > 0) N_strain = N_strain + 1
+   IF(dt - REAL(N_strain)*dt_straintot > 1d-9*dt) N_strain = N_strain + 1
 
 !!! Dummy fse
    fse0= Fij(:,:,m) 
@@ -105,185 +127,23 @@
    END IF
 
 !!! Calculate new fse
-   fsei = fse0
-   kfse1 = MATMUL(l(tid,:,:),fsei)*dt_straintot
-   fsei = fse0 + 0.5d0*kfse1
-   kfse2 = MATMUL(l(tid,:,:),fsei)*dt_straintot
-   fsei = fse0 + 0.5d0*kfse2
-   kfse3 = MATMUL(l(tid,:,:),fsei)*dt_straintot
-   fsei = fse0 + kfse3
-   kfse4 = MATMUL(l(tid,:,:),fsei)*dt_straintot
-   fse = fse0 + (kfse1/2d0+kfse2+kfse3+kfse4/2d0)/3d0
- 
-!!! Compute fabric for two-phase mantle aggregates, except lower transition zone as ringwoodite and majoritic garnet are almost isotropic
-!!! Compute fabric for both phases for upper mantle aggregates   
+   CALL fse_step(ll,dt_straintot,fse0,fse)
 
-   IF(texmod==0 .AND. fsemod == 0 .AND. rocktype(m) /= 3) THEN
+   IF(lpo) THEN
 
 !!! Strain-induced LPO when dislocation creep is active           
    IF(fractdisl > 0d0) THEN
 
       !!! Scale time stepping for amount of deformation accommodated by disl. creep/anisotropic phases 
-      dt_strain = dt_straintot*fractdisl
-
-      !!! 1st increment
-   
-      !!! Main phase
-      odfi = odf(m,:) ; acsi = acs(:,:,:,m)
-      !!! Minor phase
-      odfi_ens = odf_ens(m,:) ; acsi_ens = acs_ens(:,:,:,m)
-
-      CALL deriv(tid,m,dotodf,dotodf_ens,odfi,odfi_ens,dotacs,dotacs_ens,acsi,acsi_ens)
+      h = REAL(dt_straintot*fractdisl*epsnot(tid),wk)
 
       !!! Main phase
-      kodf1 = dotodf*dt_strain*epsnot(tid)
-      kac1 = dotacs*dt_strain*epsnot(tid)
-      odfi = odf(m,:) + 0.5d0*kodf1
-      acsi = acs(:,:,:,m) + 0.5d0*kac1
-     
-      DO j = 1 , size ; DO j2 = 1 , 3 ; DO j1 = 1, 3
-         IF (acsi(j,j1,j2) .GT. 1d0) acsi(j,j1,j2) = 1d0
-         IF (acsi(j,j1,j2) .LT. -1d0) acsi(j,j1,j2) = -1d0
-      END DO ; END DO ; END DO
-      DO j = 1 , size
-         IF (odfi(j) .LE. 0 ) odfi(j) = 0d0
-      END DO
-      odfi = odfi/SUM(odfi)
-      
-      !!! Minor phase
-      IF(rocktype(m) == 1 .AND. Xol(1) < 1d0) THEN 
-
-         kodf1_ens = dotodf_ens*dt_strain*epsnot(tid)
-         kac1_ens = dotacs_ens*dt_strain*epsnot(tid)
-
-         odfi_ens = odf_ens(m,:) + 0.5d0*kodf1_ens
-         acsi_ens = acs_ens(:,:,:,m) + 0.5d0*kac1_ens
-
-         DO j = 1 , size ; DO j2 = 1 , 3 ; DO j1 = 1, 3
-            IF (acsi_ens(j,j1,j2) .GT. 1d0) acsi_ens(j,j1,j2) = 1d0
-            IF (acsi_ens(j,j1,j2) .LT. -1d0) acsi_ens(j,j1,j2) = -1d0
-         END DO ; END DO ; END DO
-         DO j = 1 , size
-            IF (odfi_ens(j) .LE. 0 ) odfi_ens(j) = 0d0
-         END DO
-         odfi_ens = odfi_ens/SUM(odfi_ens) 
-
-      END IF
-
-      !!! 2nd increment
-   
-      CALL deriv(tid,m,dotodf,dotodf_ens,odfi,odfi_ens,dotacs,dotacs_ens,acsi,acsi_ens)
-
-      !!! Main phase
-      kodf2 = dotodf*dt_strain*epsnot(tid)
-      kac2 = dotacs*dt_strain*epsnot(tid)
-      odfi = odf(m,:) + 0.5d0*kodf2
-      acsi = acs(:,:,:,m) + 0.5d0*kac2
-
-      DO j = 1 , size ; DO j2 = 1 , 3 ; DO j1 = 1, 3
-         IF (acsi(j,j1,j2) .GT. 1d0) acsi(j,j1,j2) = 1d0
-         IF (acsi(j,j1,j2) .LT. -1d0) acsi(j,j1,j2) = -1d0
-      END DO ; END DO ; END DO
-      DO j = 1 , size
-         IF (odfi(j) .LE. 0 ) odfi(j) = 0d0
-      END DO
-      odfi = odfi/SUM(odfi)
+      CALL fab_step(rocktype(m),size,ew,om,h,qol,fol)
 
       !!! Minor phase
-      IF(rocktype(m) == 1 .AND. Xol(1) < 1d0) THEN 
+      IF(minor) CALL fab_step(6,size,ew,om,h,qen,fen)
 
-         kodf2_ens = dotodf_ens*dt_strain*epsnot(tid)
-         kac2_ens = dotacs_ens*dt_strain*epsnot(tid)
-
-         odfi_ens = odf_ens(m,:) + 0.5d0*kodf2_ens
-         acsi_ens = acs_ens(:,:,:,m) + 0.5d0*kac2_ens
-
-         DO j = 1 , size ; DO j2 = 1 , 3 ; DO j1 = 1, 3
-            IF (acsi_ens(j,j1,j2) .GT. 1d0) acsi_ens(j,j1,j2) = 1d0
-            IF (acsi_ens(j,j1,j2) .LT. -1d0) acsi_ens(j,j1,j2) = -1d0
-         END DO ; END DO ; END DO
-         DO j = 1 , size
-            IF (odfi_ens(j) .LE. 0 ) odfi_ens(j) = 0d0
-         END DO
-         odfi_ens = odfi_ens/SUM(odfi_ens) 
-
-      END IF
-
-      !!! 3rd increment
-   
-      CALL deriv(tid,m,dotodf,dotodf_ens,odfi,odfi_ens,dotacs,dotacs_ens,acsi,acsi_ens)
-
-      !!! Main phase
-      kodf3 = dotodf*dt_strain*epsnot(tid)
-      kac3 = dotacs*dt_strain*epsnot(tid)
-
-      odfi = odf(m,:) + kodf3
-      acsi = acs(:,:,:,m) + kac3
-
-      DO j = 1 , size ; DO j2 = 1 , 3 ; DO j1 = 1, 3
-         IF (acsi(j,j1,j2) .GT. 1d0) acsi(j,j1,j2) = 1d0
-         IF (acsi(j,j1,j2) .LT. -1d0) acsi(j,j1,j2) = -1d0
-      END DO ; END DO ; END DO
-      DO j = 1 , size
-         IF (odfi(j) .LE. 0 ) odfi(j) = 0d0
-      END DO
-      odfi = odfi/SUM(odfi)
-
-      !!! Minor phase
-      IF(rocktype(m) == 1 .AND. Xol(1) < 1d0) THEN 
-
-         kodf3_ens = dotodf_ens*dt_strain*epsnot(tid)
-         kac3_ens = dotacs_ens*dt_strain*epsnot(tid)
-
-         odfi_ens = odf_ens(m,:) + kodf3_ens
-         acsi_ens = acs_ens(:,:,:,m) + kac3_ens
-
-         DO j = 1 , size ; DO j2 = 1 , 3 ; DO j1 = 1, 3
-            IF (acsi_ens(j,j1,j2) .GT. 1d0) acsi_ens(j,j1,j2) = 1d0
-            IF (acsi_ens(j,j1,j2) .LT. -1d0) acsi_ens(j,j1,j2) = -1d0
-         END DO ; END DO ; END DO
-         DO j = 1 , size
-            IF (odfi_ens(j) .LE. 0 ) odfi_ens(j) = 0d0
-         END DO
-         odfi_ens = odfi_ens/SUM(odfi_ens) 
-
-      END IF
-
-      !!! 4th increment
-   
-      CALL deriv(tid,m,dotodf,dotodf_ens,odfi,odfi_ens,dotacs,dotacs_ens,acsi,acsi_ens)
-
-      !!! Main phase
-      kodf4 = dotodf*dt_strain*epsnot(tid)
-      kac4 = dotacs*dt_strain*epsnot(tid)
-
-      acs(:,:,:,m) = acs(:,:,:,m) + (kac1/2d0+kac2+kac3+kac4/2d0)/3d0
-      odf(m,:) = odf(m,:) + (kodf1/2d0+kodf2+kodf3+kodf4/2d0)/3d0
-      
-      DO j = 1 , size ; DO j2 = 1 , 3 ; DO j1 = 1, 3
-         IF (acs(j,j1,j2,m) .GT. 1d0) acs(j,j1,j2,m) = 1d0
-         IF (acs(j,j1,j2,m) .LT. -1d0) acs(j,j1,j2,m) = -1d0
-      END DO ; END DO ; END DO
-
-      odf(m,:) = odf(m,:)/SUM(odf(m,:))
-
-      !!! Minor phase
-      IF(rocktype(m) == 1 .AND. Xol(1) < 1d0) THEN 
-
-         kodf4_ens = dotodf_ens*dt_strain*epsnot(tid)
-         kac4_ens = dotacs_ens*dt_strain*epsnot(tid)
-
-         acs_ens(:,:,:,m) = acs_ens(:,:,:,m) + (kac1_ens/2d0+kac2_ens+kac3_ens+kac4_ens/2d0)/3d0
-         odf_ens(m,:) = odf_ens(m,:) + (kodf1_ens/2d0+kodf2_ens+kodf3_ens+kodf4_ens/2d0)/3d0
-
-         DO j = 1 , size ; DO j2 = 1 , 3 ; DO j1 = 1, 3
-            IF (acs_ens(j,j1,j2,m) .GT. 1d0) acs_ens(j,j1,j2,m) = 1d0
-            IF (acs_ens(j,j1,j2,m) .LT. -1d0) acs_ens(j,j1,j2,m) = -1d0
-         END DO ; END DO ; END DO
-
-         odf_ens(m,:) = odf_ens(m,:)/SUM(odf_ens(m,:))
-
-      END IF
+      changed = .TRUE.
 
    END IF
 !!! End Strain-induced LPO when dislocation creep is active           
@@ -291,101 +151,226 @@
 !!! Fluid Deformation Rotation when creep mechanisms other than dislocation creep are active
    IF(fractdisl < 1d0) THEN
 
-      !Skip undeformed FSE
-      IF(fse0(1,1) == 1d0 .AND. fse0(2,2) == 1d0 .AND. fse0(3,3) == 1d0) GOTO 50
+      CALL fluid_rotation(dt_straintot*(1d0-fractdisl),irot)
 
-      !Find eigenvalues and eigenvectors of new fse for fluid rotation
-      CALL eigen(m,fse0,fseacs0,evals0,1)
-      IF(rocktype(m) > 100) GOTO 60
- 
-      !Timestep for diffusion deformation
-      dt_straindiff = dt_straintot*(1d0 -fractdisl)
+      IF(irot == 1) THEN
 
-      !!! Calculate new fse for fluid rotation
-      fsei = fse0
-      kfse1 = MATMUL(l(tid,:,:),fsei)*dt_straindiff
-      fsei = fse0 + 0.5d0*kfse1
-      kfse2 = MATMUL(l(tid,:,:),fsei)*dt_straindiff
-      fsei = fse0 + 0.5d0*kfse2
-      kfse3 = MATMUL(l(tid,:,:),fsei)*dt_straindiff
-      fsei = fse0 + kfse3
-      kfse4 = MATMUL(l(tid,:,:),fsei)*dt_straindiff
-      fsediff = fse0 + (kfse1/2d0+kfse2+kfse3+kfse4/2d0)/3d0
+         !Rotate crystals
+         CALL fab_rotate(size,Q,qol)
+         IF(minor) CALL fab_rotate(size,Q,qen)
+         changed = .TRUE.
 
-      !Find eigenvalues and eigenvectors of new fse for fluid rotation
-      CALL eigen(m,fsediff,fseacs,evals,1)
-      IF(rocktype(m) > 100) GOTO 60
- 
-      !Cosine direction matrix between pair of eigenvectors of fseacs0 and fseacs 
-      Q = MATMUL(TRANSPOSE(fseacs0),fseacs)
+      ELSE IF(irot == 2) THEN
 
-      !Check if semiaxis is too far, then choose its other half
-      DO j = 1, 3 
-         IF(Q(j,j) < 0d0) THEN
-            fseacs(:,j) = -fseacs(:,j)
-         END IF
-      END DO
-         
-      !Check if too much rotation, which can be caused by swapping of semiaxes
-      !after deformation (an ellipsoidal fse which becomes spherical and then
-      !ellipsoidal again)
-      Q = MATMUL(fseacs0,TRANSPOSE(fseacs))
-      IF(Q(1,1)<0.5d0 .OR. Q(2,2)<0.5d0 .OR. Q(3,3)<0.5d0) GOTO 50
+         !Too big FSE: reset LPO of the aggregate
+         qol = q0 ; fol = 1._wk/REAL(size,wk)
+         IF(minor) THEN ; qen = q0 ; fen = fol ; END IF
+         CALL fab_reset(m)
+         changed = .FALSE.
 
-     !Rotate crystals
-     DO j = 1 , size  
-        !Q = f1*f2' --> First rotate forward with f1, then rotate backward with f2
-        acs(j,:,:,m) = MATMUL(acs(j,:,:,m),Q)
-        DO j2 = 1 , 3 ; DO j1 = 1, 3
-         IF (acs(j,j1,j2,m) .GT. 1d0) acs(j,j1,j2,m) = 1d0
-         IF (acs(j,j1,j2,m) .LT. -1d0) acs(j,j1,j2,m) = -1d0
-        END DO ; END DO
-     END DO
+      END IF
 
-     !!! Minor phase
-     IF(rocktype(m) == 1 .AND. Xol(1) < 1d0) THEN 
-
-        DO j = 1 , size  
-           !Q = f1*f2' --> First rotate forward with f1, then rotate backward with f2
-           acs_ens(j,:,:,m) = MATMUL(acs_ens(j,:,:,m),Q)
-           DO j2 = 1 , 3 ; DO j1 = 1, 3
-            IF (acs_ens(j,j1,j2,m) .GT. 1d0) acs_ens(j,j1,j2,m) = 1d0
-            IF (acs_ens(j,j1,j2,m) .LT. -1d0) acs_ens(j,j1,j2,m) = -1d0
-           END DO ; END DO
-        END DO
-
-     END IF
-
-50 END IF
+   END IF
 !!! End Fluid Deformation Rotation
 
    END IF
-!!! End Compute fabric for two-phase mantle aggregates, except lower transition zone as ringwoodite and majoritic garnet are almost isotropic
-!!! End Compute fabric for both phases for upper mantle aggregates   
+!!! End Compute fabric for two-phase mantle aggregates
 
    fse0 = fse
 
    END DO
 !!! End Main strain cycle
 
-   !IF(fsemod == 0 .AND. (isnan(acs(1,1,1,m)) .OR. isnan(odf(m,1)) .OR. isnan(acs_ens(1,1,1,m)) .OR. isnan(odf_ens(m,1)))) THEN
-   IF(texmod==0 .AND. fsemod == 0) THEN
-      IF((isnan(acs(1,1,1,m)) .OR. isnan(odf(m,1)) .OR. isnan(acs_ens(1,1,1,m)) .OR. isnan(odf_ens(m,1)))) THEN
-         print *,"acs or odf Nan at",m,rocktype(m),mx1(m),mx2(m),acs(1,1,1,m),odf(m,1)
-         acs(:,:,:,m) = acs0
-         acs_ens(:,:,:,m) = acs0
-         odf(m,:) = 1d0/REAL(size3**3)
-         odf_ens(m,:) = odf(m,:)
+   IF(changed) THEN
+
+      ok = .NOT. (notfinite(DBLE(SUM(fol))) .OR. notfinite(DBLE(SUM(qol))))
+      IF(minor) ok = ok .AND. .NOT. (notfinite(DBLE(SUM(fen))) .OR. notfinite(DBLE(SUM(qen))))
+
+      IF(ok) THEN
+         CALL fab_put(1,m,qol,fol)
+         IF(minor) CALL fab_put(2,m,qen,fen)
+      ELSE
+         print *,"acs or odf Nan at",m,rocktype(m),mx1(m),mx2(m)
+         CALL fab_reset(m)
          fse = 0d0; fse(1,1) = 1d0; fse(2,2) = 1d0 ; fse(3,3) = 1d0
       END IF
+
    END IF
 
 !!! Update aggregate fse   
-60 Fij(:,:,m) = fse
+   Fij(:,:,m) = fse
    
    RETURN
 
+   CONTAINS
+
+      !!! Rotation of the crystals (matrix Q) that follows the axes of the FSE during a time dts
+      !!! irot = 0: no rotation ; 1: rotate acs = MATMUL(acs,Q) ; 2: FSE too big
+      SUBROUTINE fluid_rotation(dts,irot)
+
+      DOUBLE PRECISION, intent(in) :: dts
+      INTEGER, intent(out) :: irot
+      DOUBLE PRECISION, DIMENSION(3,3) :: fsediff,fseacs,fseacs0
+      DOUBLE PRECISION, DIMENSION(3) :: evals
+      INTEGER :: j
+
+      irot = 0
+
+      !Skip undeformed FSE
+      IF(fse0(1,1) == 1d0 .AND. fse0(2,2) == 1d0 .AND. fse0(3,3) == 1d0) RETURN
+
+      !Eigenvectors of the initial fse and of the fse after the diffusion deformation
+      CALL eigen_fse(fse0,fseacs0,evals,1,ok)
+      IF(ok) THEN
+         CALL fse_step(ll,dts,fse0,fsediff)
+         CALL eigen_fse(fsediff,fseacs,evals,1,ok)
+      END IF
+      IF(.NOT. ok) THEN ; irot = 2 ; RETURN ; END IF
+
+      !Cosine direction matrix between pair of eigenvectors of fseacs0 and fseacs 
+      Q = MATMUL(TRANSPOSE(fseacs0),fseacs)
+
+      !Check if semiaxis is too far, then choose its other half
+      DO j = 1, 3 
+         IF(Q(j,j) < 0d0) fseacs(:,j) = -fseacs(:,j)
+      END DO
+
+      !Q = f1*f2' --> First rotate forward with f1, then rotate backward with f2
+      Q = MATMUL(fseacs0,TRANSPOSE(fseacs))
+
+      !Check if too much rotation, which can be caused by swapping of semiaxes
+      !after deformation (an ellipsoidal fse which becomes spherical and then
+      !ellipsoidal again)
+      IF(Q(1,1) >= 0.5d0 .AND. Q(2,2) >= 0.5d0 .AND. Q(3,3) >= 0.5d0) irot = 1
+
+      END SUBROUTINE fluid_rotation
+
+      !!! Add the strain increment of this cycle to those not yet applied to the fabric
+      SUBROUTINE strain_accumulate
+
+      DOUBLE PRECISION :: ds
+      REAL(wk) :: p(1,4),r(1,4)
+      DOUBLE PRECISION :: r1(1,3,3)
+
+      fse0 = Fij(:,:,m)
+      CALL fse_step(ll,dt,fse0,fse)
+
+      irot = 0
+      IF(fractdisl < 1d0) CALL fluid_rotation(dt*(1d0-fractdisl),irot)
+
+      IF(irot == 2) THEN
+
+         CALL fab_reset(m)
+
+      ELSE
+
+         ds = dt*fractdisl*epsnot(tid)
+         IF(acstr(m) > 0d0 .AND. acstr(m)+ds > dsmerge) CALL strain_flush(m)
+         acL(:,:,m) = acL(:,:,m) + ll*dt*fractdisl
+         acstr(m) = acstr(m) + ds
+
+         IF(irot == 1) THEN
+            r1(1,:,:) = Q
+            CALL acs2quat(1,r1,p)
+            r(1,:) = REAL(acrot(:,m),wk)
+            CALL fab_qrotate(1,p,r)
+            acrot(:,m) = r(1,:)
+         END IF
+
+      END IF
+
+      Fij(:,:,m) = fse
+
+      END SUBROUTINE strain_accumulate
+
+      !!! 4th order Runge-Kutta step for the finite strain tensor
+      SUBROUTINE fse_step(lt,dts,f0,f1)
+
+      DOUBLE PRECISION, intent(in) :: lt(3,3),dts,f0(3,3)
+      DOUBLE PRECISION, intent(out) :: f1(3,3)
+      DOUBLE PRECISION, DIMENSION(3,3) :: k1,k2,k3,k4
+
+      k1 = MATMUL(lt,f0)*dts
+      k2 = MATMUL(lt,f0 + 0.5d0*k1)*dts
+      k3 = MATMUL(lt,f0 + 0.5d0*k2)*dts
+      k4 = MATMUL(lt,f0 + k3)*dts
+      f1 = f0 + (k1/2d0+k2+k3+k4/2d0)/3d0
+
+      END SUBROUTINE fse_step
+
    END SUBROUTINE strain
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Update the fabric with the accumulated strain increments (dsmerge > 0) !!!
+!!! To be called before rocktype(m) changes and before using the fabric    !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE strain_flush(m)
+
+   USE comvar
+   USE fabstore
+
+   IMPLICIT NONE
+
+   INTEGER, intent(in) :: m
+   INTEGER :: ip,k
+   DOUBLE PRECISION :: a(3,3),ee(3,3),ev(3,3),va(3),ds
+   REAL(wk) :: ew(6),om(3),p(1,4),q(size,4),f(size)
+   LOGICAL :: rot
+
+   IF(dsmerge <= 0d0) RETURN
+   rot = ANY(acrot(2:4,m) /= 0d0)
+   IF((acstr(m) <= 0d0 .AND. .NOT. rot) .OR. rocktype(m) > 5 .OR. rocktype(m) == 3) RETURN
+
+   a = acL(:,:,m)
+   ee = 0.5d0*(a+TRANSPOSE(a))
+   CALL DSYEVQ3(ee,ev,va)
+   ds = MAXVAL(ABS(va))
+   p(1,:) = REAL(acrot(:,m),wk)
+
+   DO ip = 1, 2
+
+      IF(ip == 2 .AND. (rocktype(m) /= 1 .OR. Xol(1) >= 1d0)) EXIT
+      CALL fab_get(ip,m,q,f)
+      IF(ds > 0d0) THEN
+         ew = REAL((/ a(1,1),a(2,2),a(3,3),0.5d0*(a(2,3)+a(3,2)),0.5d0*(a(1,3)+a(3,1)),0.5d0*(a(1,2)+a(2,1)) /)/ds,wk)
+         om = REAL((/ a(3,2)-a(2,3),a(1,3)-a(3,1),a(2,1)-a(1,2) /)/ds/2d0,wk)
+         k = rocktype(m) ; IF(ip == 2) k = 6
+         CALL fab_step(k,size,ew,om,REAL(ds,wk),q,f)
+      END IF
+      IF(rot) CALL fab_qrotate(size,p,q)
+      IF(notfinite(DBLE(SUM(f))) .OR. notfinite(DBLE(SUM(q)))) THEN
+         print *,"acs or odf Nan at",m,rocktype(m),mx1(m),mx2(m)
+         CALL fab_reset(m)
+         Fij(:,:,m) = 0d0; Fij(1,1,m) = 1d0; Fij(2,2,m) = 1d0 ; Fij(3,3,m) = 1d0
+         RETURN
+      END IF
+      CALL fab_put(ip,m,q,f)
+
+   END DO
+
+   acL(:,:,m) = 0d0 ; acstr(m) = 0d0 ; acrot(:,m) = (/ 1d0,0d0,0d0,0d0 /)
+
+   END SUBROUTINE strain_flush
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE odftex_step(tid,m,fractdisl)
+
+   USE comvar
+
+   IMPLICIT NONE
+
+   INTEGER, intent(in) :: m,tid
+   DOUBLE PRECISION, intent(in) :: fractdisl
+   DOUBLE PRECISION, DIMENSION(nboxnum) :: f1,f2
+   DOUBLE PRECISION, DIMENSION(nboxnum,3,3) :: a1,a2
+   ! not used when ODFDRX is called with odfmode = 0
+
+   CALL ODFDRX(0,tid,m,fractdisl,f1,f2,a1,a2)
+
+   END SUBROUTINE odftex_step
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -393,14 +378,42 @@
    SUBROUTINE eigen(m,fse,evects,evals,stretchmod)
 
    USE comvar
-   USE omp_lib
+   USE fabstore
 
    IMPLICIT NONE
 
-   INTEGER :: j,m,ti(1),stretchmod ! counters
+   INTEGER :: m,stretchmod
+   DOUBLE PRECISION, DIMENSION(3,3) :: fse,evects
+   DOUBLE PRECISION, DIMENSION(3) :: evals
+   LOGICAL :: ok
 
-   DOUBLE PRECISION, DIMENSION(3,3) :: fse,evects,dum,V2
-   DOUBLE PRECISION, DIMENSION(3) :: evals2,evals
+   CALL eigen_fse(fse,evects,evals,stretchmod,ok)
+
+   !!! Reset LPO and FSE of aggregate
+   IF(.NOT. ok) THEN
+     if(texmod == 0 ) CALL fab_reset(m)
+     fse = 0d0; fse(1,1) = 1d0; fse(2,2) = 1d0 ; fse(3,3) = 1d0
+   END IF
+
+   END SUBROUTINE eigen 
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Semiaxes of the finite strain ellipsoid, from smallest to biggest      !!!
+!!! ok = .FALSE. (with evals = 1, evects = identity) if the FSE is too big !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE eigen_fse(fse,evects,evals,stretchmod,ok)
+
+   IMPLICIT NONE
+
+   INTEGER, intent(in) :: stretchmod
+   DOUBLE PRECISION, intent(in) :: fse(3,3)
+   DOUBLE PRECISION, intent(out) :: evects(3,3),evals(3)
+   LOGICAL, intent(out) :: ok
+
+   INTEGER :: j,ti(1)
+   DOUBLE PRECISION, DIMENSION(3,3) :: dum,V2
+   DOUBLE PRECISION, DIMENSION(3) :: evals2
    
    !Left stretch tensor
    IF(stretchmod == 1) V2 = MATMUL(fse,TRANSPOSE(fse))
@@ -408,33 +421,12 @@
    IF(stretchmod == 2) V2 = MATMUL(TRANSPOSE(fse),fse)
    CALL DSYEVQ3(V2,dum,evals2)
 
-   IF(MINVAL(evals2)<0d0 .OR. MAXVAL(evals2)>1e+8) THEN
+   ok = .NOT. (MINVAL(evals2)<0d0 .OR. MAXVAL(evals2)>1e+8)
 
-     !print *,'Too big FSE for marker ',m,' X = ',mx1(m),' Y = ',mx2(m)
-     !print *,'V2'
-     !write(*,'(3e17.8)'),V2
-     !print *,'fse'
-     !write(*,'(3e17.8)'),fse
-     !print *,'evals2'
-     !write(*,'(3e17.8)'),evals2
-     !print *,'evects'
-     !write(*,'(3e17.8)'),evects
-
-     !!! Reset LPO and FSE of aggregate
-     if(texmod == 0 ) then
-        acs(:,:,:,m) = acs0
-        acs_ens(:,:,:,m) = acs0
-        odf(m,:) = 1d0/REAL(size3**3)
-        odf_ens(m,:) = odf(m,:)
-     end if
-
-     fse = 0d0; fse(1,1) = 1d0; fse(2,2) = 1d0 ; fse(3,3) = 1d0
-
-     !Remove aggregate
-     !rocktype(m) = rocktype(m) + 100
-
-     RETURN
-
+   IF(.NOT. ok) THEN
+      evals = 1d0
+      evects = 0d0 ; evects(1,1) = 1d0 ; evects(2,2) = 1d0 ; evects(3,3) = 1d0
+      RETURN
    END IF
 
    !Sort semiaxes from smallest to biggest
@@ -445,480 +437,7 @@
       evals2(ti(1))= 1d60
    END DO
 
-   RETURN
+   END SUBROUTINE eigen_fse
 
-   END SUBROUTINE eigen 
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! subroutine DERIV, calculation of the rotation vector and slip rate     !!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE deriv(tid,m,dotodf,dotodf_ens,odfi,odfi_ens,dotacs,dotacs_ens,acsi,acsi_ens)
-
-   USE comvar
-   USE omp_lib
-
-   IMPLICIT NONE
-
-   INTEGER :: i,i1,i2,i3,i4,j,k,tid,m,maxsp ! counters
-   INTEGER , DIMENSION(1) :: ti ! reordering array
-   INTEGER , DIMENSION(12) :: idx ! list of indices
-
-   DOUBLE PRECISION, DIMENSION(size) :: dotodf,dotodf_ens,odfi,odfi_ens,rt,rt_ens
-   DOUBLE PRECISION, DIMENSION(size,3,3) :: dotacs,dotacs_ens,acsi,acsi_ens
-   DOUBLE PRECISION :: Emean,Emean_ens,rt0_ens
-   !! dislocation density for each slip system
-
-   DOUBLE PRECISION :: gam0,alpha_x,alpha_z
-   ! slip rate on the softest slip system
-
-   DOUBLE PRECISION :: R1,R2
-   DOUBLE PRECISION :: sn1,rat,rti
-   !!! dummies
-
-   DOUBLE PRECISION, DIMENSION(12) :: bigi,q,qab,qi ! intermediates for G calc
-
-   DOUBLE PRECISION, DIMENSION(12) :: gam
-   ! ratios of strain between softest slip system and slip system s for Olivine
-
-   DOUBLE PRECISION, DIMENSION(3) :: rot
-   !! rotation rate vector
-
-   DOUBLE PRECISION, DIMENSION(3,3) :: g
-   ! slip tensor
-
-   DOUBLE PRECISION, DIMENSION(3,3) :: lx,ex
-   ! dimensionless velocity gradient and strain rate tensors
-
-   DOUBLE PRECISION, DIMENSION(3,3) :: acsnsp011,acsnsp021,acsnsp101,acsnsp110,acsnsp10_1,acsnsp_110
-   DOUBLE PRECISION, DIMENSION(3,3) :: acssd110,acssd111,acssd11_1,acssd1_11,acssd1_1_1,acssd1_10
-   ! rotated direction cosine matrix for normal to slip plane and slip direction
-
-!!! Dimensionless strain rate and velocity gradient tensors
-   lx = l(tid,:,:)/epsnot(tid) ; ex = e(tid,:,:)/epsnot(tid)
-
-   rt = 0d0 ; rt_ens = rt
-   
-!!! Plastic deformation + dynamic recrystallization
-
-   DO i=1,size
-
-!!! Calculate invariants e_{pr} T_{pr} for the four slip systems of olivine
-
-   bigi=0d0 ; gam = 0d0 ; g = 0d0 ; idx = 0d0 ; qi = 0d0
-
-!!! Olivine
-!!! orthorombic
-IF(rocktype(m) == 1) THEN
-   DO i1 = 1,3 ; DO i2 = 1,3
-      ![100](010)
-      bigi(1) = bigi(1)+ex(i1,i2)*acsi(i,1,i1)*acsi(i,2,i2)
-      ![100](001)
-      bigi(2) = bigi(2)+ex(i1,i2)*acsi(i,1,i1)*acsi(i,3,i2)
-      ![001](010)
-      bigi(3) = bigi(3)+ex(i1,i2)*acsi(i,3,i1)*acsi(i,2,i2)
-      ![001](100)
-      bigi(4) = bigi(4)+ex(i1,i2)*acsi(i,3,i1)*acsi(i,1,i2)
-   ENDDO ; ENDDO
-
-   maxsp = 4
-
-!!! Wadsleyite
-!!! a = 5.67 | b = 11.58 | c = 8.26 |
-!!! orthorombic
-ELSE IF(rocktype(m) == 2) THEN
-
-   alpha_x = 63.9119d0
-   alpha_z = 32.6447d0
-
-   !Find direction of normal to slip plane (011): rotation about the x-axis of 35.5
-   !degrees, nsp orientation is [001]
-   acsnsp011 = 0d0
-   CALL rot3D(acsi(i,:,:),acsnsp011,acsi(i,1,:),35.5d0)
-
-
-   !Find direction of normal to slip plane (021): rotation about the x-axis of 19.6287
-   !degrees, nsp orientation is [001]
-   acsnsp021 = 0d0
-   CALL rot3D(acsi(i,:,:),acsnsp021,acsi(i,1,:),19.6287d0)
-
-
-   !Find direction of normal to slip plane (101): rotation about the y-axis of -55.5
-   !degrees, nsp orientation is [001]
-   acsnsp101 = 0d0
-   CALL rot3D(acsi(i,:,:),acsnsp101,acsi(i,2,:), -55.5d0)
-
-   !Find direction of normal to slip plane (10_1): rotation about the y-axis of 55.5
-   !degrees, nsp orientation is [001]
-   acsnsp10_1 = 0d0
-   CALL rot3D(acsi(i,:,:),acsnsp10_1,acsi(i,2,:),55.5d0)
-
-   !Rotate slip direction into [111], sd orientation is [100]
-   acssd110 = 0d0
-   acssd111 = 0d0
-   CALL rot3D(acsi(i,:,:),acssd110,acsi(i,3,:),-alpha_x)
-   CALL rot3D(acssd110,acssd111,acssd110(2,:),alpha_z)
-
-   !Rotate slip direction into [11_1], sd orientation is [100]
-   acssd11_1 = 0d0
-   CALL rot3D(acssd110,acssd11_1,acssd110(2,:),-alpha_z)
-
-   !Rotate slip direction into [1_11], sd orientation is [100]
-   acssd1_10 = 0d0
-   acssd1_11 = 0d0
-   CALL rot3D(acsi(i,:,:),acssd1_10,acsi(i,3,:),alpha_x)
-   CALL rot3D(acssd1_10,acssd1_11,acssd1_10(2,:),alpha_z)
-
-   !Rotate slip direction into [1_1_1], sd orientation is [100]
-   acssd1_1_1 = 0d0
-   CALL rot3D(acssd1_10,acssd1_1_1,acssd1_10(2,:),-alpha_z)
-
-   DO i1 = 1,3 ; DO i2 = 1,3
-      !!! [100](001)
-      bigi(1) = bigi(1)+ex(i1,i2)*acsi(i,1,i1)*acsi(i,3,i2)
-      !!! [100](010)
-      bigi(2) = bigi(2)+ex(i1,i2)*acsi(i,1,i1)*acsi(i,2,i2)
-      !!! [100](011)
-      bigi(3) = bigi(3)+ex(i1,i2)*acsi(i,1,i1)*acsnsp011(3,i2)
-      !!! [100](021)
-      bigi(4) = bigi(4)+ex(i1,i2)*acsi(i,1,i1)*acsnsp021(3,i2)
-      !!! [111](10-1)
-      bigi(5) = bigi(5)+ex(i1,i2)*acssd111(1,i1)*acsnsp10_1(3,i2)
-      !!! [11_1](101)
-      bigi(6) = bigi(6)+ex(i1,i2)*acssd11_1(1,i1)*acsnsp101(3,i2)
-      !!! [1_11](10-1)
-      bigi(7) = bigi(7)+ex(i1,i2)*acssd1_11(1,i1)*acsnsp10_1(3,i2)
-      !!! [1_1_1](101)
-      bigi(8) = bigi(8)+ex(i1,i2)*acssd1_1_1(1,i1)*acsnsp101(3,i2)
-      !!! [001](010)
-      bigi(9) = bigi(9)+ex(i1,i2)*acsi(i,3,i1)*acsi(i,2,i2)
-   ENDDO ; ENDDO
-
-   maxsp = 9
-
-!!! Bridgmanite
-!!! a = 4.675 | b = 4.814 | c = 6.703 (at 38 GPa, 2500 K)
-!!! orthorombic
-ELSE IF(rocktype(m) == 4) THEN
-
-   alpha_x = 45.8392d0
-
-   !Find direction of normal to slip plane (_110): rotation about the z-axis of 45
-   !degrees, nsp orientation is [100]
-   acsnsp_110 = 0d0
-   CALL rot3D(acsi(i,:,:),acsnsp_110,acsi(i,3,:),alpha_x)
-
-   !Find direction of normal to slip plane (110): rotation about the z-axis of 45
-   !degrees, nsp orientation is [100]
-   acsnsp110 = 0d0
-   CALL rot3D(acsi(i,:,:),acsnsp110,acsi(i,3,:),-alpha_x)
-
-   !!! From Mainprice et al., 2008. EPSL
-   DO i1 = 1,3 ; DO i2 = 1,3
-      !!! [100](010)
-      bigi(1) = bigi(1)+ex(i1,i2)*acsi(i,1,i1)*acsi(i,2,i2)
-      !!! [100](001)
-      bigi(2) = bigi(2)+ex(i1,i2)*acsi(i,1,i1)*acsi(i,3,i2)
-      !!! [010](100)
-      bigi(3) = bigi(3)+ex(i1,i2)*acsi(i,2,i1)*acsi(i,1,i2)
-      !!! [010](001)
-      bigi(4) = bigi(4)+ex(i1,i2)*acsi(i,2,i1)*acsi(i,3,i2)
-      !!! [001](100)
-      bigi(5) = bigi(5)+ex(i1,i2)*acsi(i,3,i1)*acsi(i,1,i2)
-      !!! [001](010)
-      bigi(6) = bigi(6)+ex(i1,i2)*acsi(i,3,i1)*acsi(i,2,i2)
-      !!! [001](110)
-      bigi(7) = bigi(7)+ex(i1,i2)*acsi(i,3,i1)*acsnsp110(1,i2)
-      !!! [001](-110)
-      bigi(8) = bigi(8)+ex(i1,i2)*acsi(i,3,i1)*acsnsp_110(1,i2)
-      !!! [110](001)
-      bigi(9) = bigi(9)+ex(i1,i2)*acsnsp110(1,i1)*acsi(i,3,i2)
-      !!! [-110](001)
-      bigi(10) = bigi(10)+ex(i1,i2)*acsnsp_110(1,i1)*acsi(i,3,i2)
-      !!! [110](-110)
-      bigi(11) = bigi(11)+ex(i1,i2)*acsnsp110(1,i1)*acsnsp_110(1,i2)
-      !!! [-110](110)
-      bigi(12) = bigi(12)+ex(i1,i2)*acsnsp_110(1,i1)*acsnsp110(1,i2)
-   ENDDO ; ENDDO
-
-   maxsp = 12
-
-!!! Post-Pervoskite
-!!! a = 2.471 | b = 8.091 | c = 6.110 (at 118 GPa, 300 K)
-!!! orthorombic
-ELSE IF(rocktype(m) == 5) THEN
-
-   alpha_x = 73.0173d0
-   !alpha_x = 16.9827d0
-
-   !Find direction of normal to slip plane (110): rotation about the z-axis by
-   !-alpha_x
-   !degrees, nsp orientation is [100]
-   acsnsp110 = 0d0
-   CALL rot3D(acsi(i,:,:),acsnsp110,acsi(i,3,:), alpha_x)
-
-   !Find direction of normal to slip plane (1_10): rotation about the z-axis by
-   !alpha_x
-   !degrees, nsp orientation is [100]
-   acsnsp_110 = 0d0
-   CALL rot3D(acsi(i,:,:),acsnsp_110,acsi(i,3,:),-alpha_x)
-
-   !!! From Mainprice et al., 2008. EPSL
-   DO i1 = 1,3 ; DO i2 = 1,3
-      !!! [100](010)
-      bigi(1) = bigi(1)+ex(i1,i2)*acsi(i,1,i1)*acsi(i,2,i2)
-      !!! [100](001)
-      bigi(2) = bigi(2)+ex(i1,i2)*acsi(i,1,i1)*acsi(i,3,i2)
-      !!! [010](100)
-      bigi(3) = bigi(3)+ex(i1,i2)*acsi(i,2,i1)*acsi(i,1,i2)
-      !!! [010](001)
-      bigi(4) = bigi(4)+ex(i1,i2)*acsi(i,2,i1)*acsi(i,3,i2)
-      !!! [001](100)
-      bigi(5) = bigi(5)+ex(i1,i2)*acsi(i,3,i1)*acsi(i,1,i2)
-      !!! [001](010)
-      bigi(6) = bigi(6)+ex(i1,i2)*acsi(i,3,i1)*acsi(i,2,i2)
-      !!! [001](110)
-      bigi(7) = bigi(7)+ex(i1,i2)*acsi(i,3,i1)*acsnsp110(1,i2)
-      !!! [001](-110)
-      bigi(8) = bigi(8)+ex(i1,i2)*acsi(i,3,i1)*acsnsp_110(1,i2)
-      !!! [110](1-10)
-      bigi(9) = bigi(9)+ex(i1,i2)*acsnsp110(1,i1)*acsnsp110(2,i2)
-      !!! [-110](110)
-      bigi(10) = bigi(10)+ex(i1,i2)*acsnsp_110(1,i1)*acsnsp_110(2,i2)
-   ENDDO ; ENDDO
-
-   maxsp = 10
-
-END IF
-
-!!! Quotients I/tau
-   q = bigi/tau(rocktype(m),:)
-
-!!! Reorder quotients I/tau according to absolute magnitude
-   qab = ABS(q)
-   DO j=1,maxsp     
-      ti = MAXLOC(qab) ; idx(j) = ti(1) ; qab(idx(j))=-1d0
-   END DO
-
-!!! Calculate weighting factors gam_s relative to value gam_i for which
-!!! I/tau is largest
-
-   gam(idx(1))=1d0
-
-   rat = tau(rocktype(m),idx(1))/bigi(idx(1))
-   DO j=2,maxsp    
-      qi(idx(j)) = rat*bigi(idx(j))/tau(rocktype(m),idx(j))
-   END DO
-   sn1 = stressexp(rocktype(m))-1d0
-
-   DO j=2,maxsp    
-      gam(idx(j))=qi(idx(j))*(abs(qi(idx(j))))**sn1
-   END DO
-
-!!! calculation of G tensor
-IF(rocktype(m) == 1) THEN
-
-   DO i1 = 1,3 ; DO i2 = 1,3
-      g(i1,i2)=2d0*(gam(1)*acsi(i,1,i1)*acsi(i,2,i2) + &
-                    gam(2)*acsi(i,1,i1)*acsi(i,3,i2) + &
-                    gam(3)*acsi(i,3,i1)*acsi(i,2,i2) + &
-                    gam(4)*acsi(i,3,i1)*acsi(i,1,i2))
-   END DO ; END DO
-
-ELSE IF(rocktype(m) == 2) THEN
-
-   DO i1 = 1,3 ; DO i2 = 1,3
-      g(i1,i2)=2d0*(gam(1)*acsi(i,1,i1)*acsi(i,3,i2) + & !!! [100](001)
-                    gam(2)*acsi(i,1,i1)*acsi(i,2,i2) + & !!! [100](010)
-                    gam(3)*acsi(i,1,i1)*acsnsp011(3,i2) + & !!! [100](011)
-                    gam(4)*acsi(i,1,i1)*acsnsp021(3,i2) + & !!! [100](021)
-                    gam(5)*acssd111(1,i1)*acsnsp10_1(3,i2) +&  !!! [111](10_1)
-                    gam(6)*acssd11_1(1,i1)*acsnsp101(3,i2) +&  !!! [11_1](101)
-                    gam(7)*acssd1_11(1,i1)*acsnsp10_1(3,i2) +& !!! [1_11](10_1)
-                    gam(8)*acssd1_1_1(1,i1)*acsnsp101(3,i2) +&   !!! [1_1_1](101)
-                    gam(9)*acsi(i,3,i1)*acsi(i,2,i2))   !!! [001](010)
-   END DO ; END DO
-
-ELSE IF(rocktype(m) == 4) THEN
-
-   DO i1 = 1,3 ; DO i2 = 1,3
-      g(i1,i2)=2d0*(gam(1)*acsi(i,1,i1)*acsi(i,2,i2) + &          !!! [100](010)
-                    gam(2)*acsi(i,1,i1)*acsi(i,3,i2) + &          !!! [100](001)
-                    gam(3)*acsi(i,2,i1)*acsi(i,1,i2) + &          !!! [010](100)
-                    gam(4)*acsi(i,2,i1)*acsi(i,3,i2) + &          !!! [010](001)
-                    gam(5)*acsi(i,3,i1)*acsi(i,1,i2) + &          !!! [001](100)
-                    gam(6)*acsi(i,3,i1)*acsi(i,2,i2) + &          !!! [001](010)
-                    gam(7)*acsi(i,3,i1)*acsnsp110(1,i2) + &       !!! [001](110)
-                    gam(8)*acsi(i,3,i1)*acsnsp_110(1,i2) + &      !!! [001](-110)
-                    gam(9)*acsnsp110(1,i1)*acsi(i,3,i2) + &       !!! [110](001)
-                    gam(10)*acsnsp_110(1,i1)*acsi(i,3,i2) + &     !!! [-110](001)
-                    gam(11)*acsnsp110(1,i1)*acsnsp_110(1,i2) + &  !!! [110](-110)
-                    gam(12)*acsnsp_110(1,i1)*acsnsp110(1,i2))     !!! [-110](110)
-   END DO ; END DO
-
-ELSE IF(rocktype(m) == 5) THEN
-
-   DO i1 = 1,3 ; DO i2 = 1,3
-      g(i1,i2)=2d0*(gam(1)*acsi(i,1,i1)*acsi(i,2,i2) + &          !!! [100](010)
-                    gam(2)*acsi(i,1,i1)*acsi(i,3,i2) + &          !!! [100](001)
-                    gam(3)*acsi(i,2,i1)*acsi(i,1,i2) + &          !!! [010](100)
-                    gam(4)*acsi(i,2,i1)*acsi(i,3,i2) + &          !!! [010](001)
-                    gam(5)*acsi(i,3,i1)*acsi(i,1,i2) + &          !!! [001](100)
-                    gam(6)*acsi(i,3,i1)*acsi(i,2,i2) + &          !!! [001](010)
-                    gam(7)*acsi(i,3,i1)*acsnsp110(1,i2) + &       !!! [001](110)
-                    gam(8)*acsi(i,3,i1)*acsnsp_110(1,i2) + &      !!! [001](-110)
-                    gam(9)*acsnsp110(1,i1)*acsnsp110(2,i2) + &    !!! [110](1_10)
-                    gam(10)*acsnsp_110(1,i1)*acsnsp_110(2,i2))    !!! [-110](110)
-   END DO ; END DO
-
-END IF
-
-!!! calculation of strain rate on the softest slip system
-
-   R1 = 0d0 ; R2 = 0d0
-
-   DO j= 1 , 3
-      i2 = j + 2
-      IF (i2 > 3) i2 = i2 - 3
-
-      R1 = R1 - (g(j,i2)-g(i2,j))*(g(j,i2)-g(i2,j))
-      R2 = R2 - (g(j,i2)-g(i2,j))*(lx(j,i2)-lx(i2,j))
-
-      DO k = 1 , 3
-
-         R1 = R1 + 2d0*g(j,k)*g(j,k)
-         R2 = R2 + 2d0*lx(j,k)*g(j,k)
-
-      END DO
-   END DO
-
-   gam0 = R2/R1
-   
-!!! dislocation density calculation
-
-   DO j=1,maxsp
-
-      rti=tau(rocktype(m),j)**(1.5d0-stressexp(rocktype(m)))*ABS(gam(j)*gam0)**(1.5d0/stressexp(rocktype(m)))
-
-      rt(i) = rt(i) + rti*exp(-lambda(rocktype(m))*rti**2)
-
-   END DO
-
-!!! calculation of the rotation rate:
-   
-   rot(3) = (lx(2,1)-lx(1,2))/2d0-(g(2,1)-g(1,2))/2d0*gam0
-
-   rot(2) = (lx(1,3)-lx(3,1))/2d0-(g(1,3)-g(3,1))/2d0*gam0
-   
-   rot(1) = (lx(3,2)-lx(2,3))/2d0-(g(3,2)-g(2,3))/2d0*gam0
-
-!!! derivative of the matrix of direction cosine
-
-   dotacs(i,:,:) = 0d0 
-
-   DO i1 = 1 , 3 ; DO i2 = 1 , 3 ; DO i3 = 1 , 3 ; DO i4 = 1 , 3
-      dotacs(i,i1,i2)=dotacs(i,i1,i2)+alt(i2,i3,i4)*acsi(i,i1,i4)*rot(i3)
-   END DO ; END DO ; END DO ; END DO
-   
-!!! grain boundary sliding for small grains
-   IF (odfi(i) < chi(rocktype(m))/REAL(size)) THEN
-      dotacs(i,:,:) = 0d0
-      rt(i) = 0d0
-   END IF
-
-   END DO
-
-!!! Volume averaged energy
-   Emean = SUM(odfi*rt)
-   
-!!! Change of volume fraction by grain boundary migration
-   DO i = 1 , size
-      dotodf(i) = Xol(rocktype(m)) * Mob(rocktype(m)) * odfi(i) * (Emean-rt(i))
-   END DO
-
-!!! ENSTATITE
-!!! Minor phase only for upper mantle (ol + ens)
-   IF(rocktype(m) == 1 .AND. Xol(1) < 1d0) THEN
-
-   DO i=1,size
-
-!!! Calculate slip tensor
-
-   g = 0d0
-
-   DO i1 = 1,3 ; DO i2 = 1,3
-
-      g(i1,i2) = 2d0*acsi_ens(i,3,i1)*acsi_ens(i,1,i2)
-
-   ENDDO ; ENDDO
-
-!!! calculation of strain rate
-
-   R1 = 0d0 ; R2 = 0d0
-
-   DO j= 1 , 3
-      i2 = j + 2
-      IF (i2 > 3) i2 = i2 - 3
-
-      R1 = R1 - (g(j,i2)-g(i2,j))*(g(j,i2)-g(i2,j))
-      R2 = R2 - (g(j,i2)-g(i2,j))*(lx(j,i2)-lx(i2,j))
-
-      DO k = 1 , 3
-
-         R1 = R1 + 2d0*g(j,k)*g(j,k)
-         R2 = R2 + 2d0*lx(j,k)*g(j,k)
-
-      END DO
-   END DO
-
-   gam0 = R2/R1
-
-! weight factor between olivine and enstatite
-
-   gam0 = gam0*(1d0/tau(1,5))**stressexp(rocktype(m))
-
-!!! dislocation density calculation
-
-   rt0_ens=tau(1,5)**(1.5d0-stressexp(rocktype(m)))*ABS(gam0)**(1.5d0/stressexp(rocktype(m)))
-
-   rt_ens(i) = rt0_ens*exp(-lambda(rocktype(m))*rt0_ens**2)
-   
-!!! calculation of the rotation rate: 
-   
-   rot(3) = (lx(2,1)-lx(1,2))/2d0-(g(2,1)-g(1,2))/2d0*gam0
-
-   rot(2) = (lx(1,3)-lx(3,1))/2d0-(g(1,3)-g(3,1))/2d0*gam0
-
-   rot(1) = (lx(3,2)-lx(2,3))/2d0-(g(3,2)-g(2,3))/2d0*gam0
-
-   dotacs_ens(i,:,:) = 0d0
-
-   DO i1 = 1 , 3 ; DO i2 = 1 , 3 ; DO i3 = 1 , 3 ; DO i4 = 1 , 3
-      dotacs_ens(i,i1,i2)=dotacs_ens(i,i1,i2)+alt(i2,i3,i4)*acsi_ens(i,i1,i4)*rot(i3)
-   END DO ; END DO ; END DO ; END DO
-
-!!! grain boundary sliding for small grains
-   IF (odfi_ens(i) < chi(rocktype(m))/REAL(size)) THEN
-      dotacs_ens(i,:,:) = 0d0
-      rt_ens(i) = 0d0
-   END IF
-
-   END DO
-
-!!! Volume averaged energy
-   Emean_ens = SUM(odfi_ens*rt_ens)
-
-!!! Change of volume fraction by grain boundary migration
-   DO i = 1 , size
-      dotodf_ens(i) = (1d0-Xol(rocktype(m))) * Mob(rocktype(m)) * odfi_ens(i) * (Emean_ens-rt_ens(i))
-   END DO
-
-   END IF
-
-   RETURN
-
-   END SUBROUTINE deriv
-   
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!

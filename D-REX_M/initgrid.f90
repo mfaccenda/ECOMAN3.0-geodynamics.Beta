@@ -49,6 +49,7 @@
    SUBROUTINE init0(input_dir,output_dir)
 
    USE comvar
+   USE fabstore
    USE hdf5
    USE omp_lib
 
@@ -98,7 +99,7 @@
       print *,' '
    endif
 
-   ALLOCATE(l(nt,3,3),e(nt,3,3),epsnot(nt))
+   ALLOCATE(l(nt*tpad,3,3),e(nt*tpad,3,3),epsnot(nt*tpad))
 
    pi = 3.141592653589793238462643383279d0
    deg2rad = pi/180.0d0
@@ -250,8 +251,8 @@
    IF(dimensions == 2) nx3 = 1
    nodenum = nx1*nx2*nx3
 
-   ALLOCATE(X1(nx1),X2(nx2),X3(nx3),Ui(yy,3,nx1,nx2,nx3),Ux(yy,3,nx1,nx2,nx3),Dij(yy,3,3,nx1,nx2,nx3))
-   memnodes=nx1+nx2+nx3+nodenum*yy*17 !Including V1,V2 in loadsave.f90
+   ALLOCATE(X1(nx1),X2(nx2),X3(nx3),Ui(yy,3,nx1,nx2,nx3),Dij(yy,3,3,nx1,nx2,nx3))
+   memnodes=nx1+nx2+nx3+DBLE(nodenum)*yy*17 !Including V1,V2,Ux in loadsave.f90
    IF(dimensions == 3) memnodes = memnodes + nodenum*yy !Including V3 in loadsave.f90
 
    IF(ptmod > 0) THEN 
@@ -337,27 +338,55 @@
 
    if ( rankMPI .eq. 1 ) then
       write(*,*)
-      write(*,'(a,1i)') ' Total number of aggregates = ',marknumtot       
+      write(*,'(a,i0)') ' Total number of aggregates = ',marknumtot       
       write(*,*)
    endif
 
    ALLOCATE(mx1(marknum),mx2(marknum),mx3(marknum),mYY(marknum),rocktype(marknum),rho(marknum))
-   ALLOCATE(mx123(marknum,ncycmax,3),mrtYY(marknum,ncycmax,2),mdb(marknum))
+   !Options set by environment variables (see fabric.f90 and module.f90)
+   trajmode = 1 ; IF(yy == 2) trajmode = 0
+   CALL GET_ENVIRONMENT_VARIABLE('DREX_TRAJ',str,i,j) ; IF(j == 0 .AND. i > 0) READ(str,*) k
+   IF(j == 0 .AND. i > 0 .AND. yy == 1) trajmode = k
+   CALL GET_ENVIRONMENT_VARIABLE('DREX_DSMERGE',str,i,j) ; IF(j == 0 .AND. i > 0) READ(str,*) dsmerge
+   if ( rankMPI .eq. 1 ) then
+      write(*,'(a,i2,a,1es10.2)') ' Storage of trajectories: ',trajmode,' ; strain increments merged up to ',dsmerge
+      write(*,*)
+   endif
+
+   IF(trajmode == 1) THEN
+      ALLOCATE(mx123(marknum,1,dimensions),mdx(marknum,ncycmax,dimensions),ipos(marknum,dimensions))
+   ELSE
+      ALLOCATE(mx123(marknum,ncycmax,dimensions))
+   END IF
+   ALLOCATE(mrtYY(marknum,ncycmax,yy),mdb(marknum)) !yy = 2 for yin-yang grids
    ALLOCATE(max_strain(marknum))
    ALLOCATE(Fij(3,3,marknum))
 
-   memmark = marknum*(16.125 + ncycmax*2.5d0) !mx123 is REAL (4 bytes), mdb and mrtYY are INT (1 bytes)
+   memmark = marknum*(16.125 + ncycmax*((4d0-2d0*trajmode)*dimensions+yy)/8d0 + trajmode*1.5d0*dimensions) !mx123 is REAL (4 bytes), mdb and mrtYY are INT (1 bytes)
    !memmark = marknum*16 !rocktype and mYY are INT (4 bytes) and thus together amount to one 8 bytes array
-   !Account for Sav and Xsave
+   !Account for Xsave
    IF(fsemod == 0) THEN
-      memmark = memmark + marknum*(36 + 21)
+      memmark = memmark + marknum*21
       IF(ptmod > 0) memmark = memmark + marknum*2 ! mtk, mpgpa 
    END IF
 
 !!! Initialize arrays
-   mx1 = 0d0 ; mx2 = 0d0 ; mx3 = 0d0 ; mx123 = 0d0
-   mYY = 1 ; rocktype = 1 ; mrtYY = 1   
-   rho = 0d0 ; max_strain = 0d0
+   !In parallel, so that memory is distributed among the sockets of a node (first touch)
+   !$omp parallel do schedule(static)
+   DO m = 1, marknum
+      mx1(m) = 0d0 ; mx2(m) = 0d0 ; mx3(m) = 0d0
+      mYY(m) = 1 ; rocktype(m) = 1
+      rho(m) = 0d0 ; max_strain(m) = 0d0
+   END DO
+   !$omp end parallel do
+   !$omp parallel do schedule(static) private(i)
+   DO m = 1, marknum
+      DO i = 1, ncycmax
+         IF(trajmode == 1) THEN ; mdx(m,i,:) = 0_2 ; ELSE ; mx123(m,i,:) = 0e0 ; END IF
+         mrtYY(m,i,:) = 1_1
+      END DO
+   END DO
+   !$omp end parallel do
 
 !!! Set initial thermodynamic database type
    mdb = 1
@@ -469,26 +498,13 @@
 !!! D-REX
    IF(texmod == 0) THEN
 
-   ALLOCATE(acs(size,3,3,marknum),acs_ens(size,3,3,marknum))
+!!! Same grain size and initial orientations acs0. Memory for the fabric of an aggregate is allocated when it is
+!!! modified for the first time (see fabstore in fabric.f90): the value printed below is the maximum
 
-   ALLOCATE(odf(marknum,size))
-   ALLOCATE(odf_ens(marknum,size))
+   CALL fab_init(marknum,size,acs0)
+   CALL fab_setup(size,tau,stressexp,lambda,Mob,chi,Xol)
 
-   dummy=marknum*size
-   dummy=dummy*(9 + 9 + 1 + 1) 
-   memmark = memmark + dummy           
-
-!!! Set random initial LPO and same grain size
-
-   dph = 1d0/REAL(size3**3)
-   DO i = 1 , marknum
-   
-      odf(i,:) = dph                  
-      odf_ens(i,:) = odf(i,:)
-      acs(:,:,:,i) = acs0
-      acs_ens(:,:,:,i) = acs0
-   
-   END DO
+   memmark = memmark + 2d0*marknum*fab_words(size)
 
    ELSE
 
@@ -497,10 +513,10 @@
    nbox = size3
    nboxnum = size3**3.0d0
    size = nboxnum
-   ALLOCATE(pham(marknum,nbox,nbox,nbox),pha0(nbox,nbox,nbox))
-   ALLOCATE(tham(marknum,nbox,nbox,nbox),tha0(nbox,nbox,nbox))
-   ALLOCATE(psam(marknum,nbox,nbox,nbox),psa0(nbox,nbox,nbox))
-   ALLOCATE(fm(marknum,nbox,nbox,nbox),fm_nodrx(marknum,nbox,nbox,nbox),f0(nbox,nbox,nbox))
+   ALLOCATE(pham(nbox,nbox,nbox,marknum),pha0(nbox,nbox,nbox))
+   ALLOCATE(tham(nbox,nbox,nbox,marknum),tha0(nbox,nbox,nbox))
+   ALLOCATE(psam(nbox,nbox,nbox,marknum),psa0(nbox,nbox,nbox))
+   ALLOCATE(fm(nbox,nbox,nbox,marknum),fm_nodrx(nbox,nbox,nbox,marknum),f0(nbox,nbox,nbox))
    
    dph = pi/REAL(nbox)
    dcosth = 2.0d0/REAL(nbox)
@@ -518,15 +534,19 @@
 
 !!! Set random initial LPO and same grain size
 
+   memmark = memmark + 5d0*marknum*nboxnum*STORAGE_SIZE(fm)/64
+
+   !$omp parallel do schedule(static,16)
    DO i = 1 , marknum
    
-      pham(i,:,:,:) = pha0
-      tham(i,:,:,:) = tha0
-      psam(i,:,:,:) = psa0
-      fm(i,:,:,:) = f0
-      fm_nodrx(i,:,:,:) = f0
+      pham(:,:,:,i) = REAL(pha0,wk)
+      tham(:,:,:,i) = REAL(tha0,wk)
+      psam(:,:,:,i) = REAL(psa0,wk)
+      fm(:,:,:,i) = REAL(f0,wk)
+      fm_nodrx(:,:,:,i) = REAL(f0,wk)
    
    END DO
+   !$omp end parallel do
 
    END IF   
 
@@ -616,11 +636,11 @@
 
    !Save initial setup
    DO m=1,marknum
-       mx123(m,ncycmax,1) = REAL(mx1(m),4)
-       mx123(m,ncycmax,2) = REAL(mx2(m),4)
-       mx123(m,ncycmax,3) = REAL(mx3(m),4)
+       CALL save_position(m,ncycmax)
        mrtYY(m,ncycmax,1) = INT(rocktype(m),1)
-       mrtYY(m,ncycmax,2) = INT(mYY(m),1)
+       IF(yy == 2) mrtYY(m,ncycmax,2) = INT(mYY(m),1)
+       !Aggregates deleted from the start (overlap of yin-yang grids) are never processed
+       IF(rocktype(m) >= 100) mrtYY(m,:,1) = INT(rocktype(m),1)
    END DO
 
    if ( rankMPI .eq. 1 ) then
@@ -653,6 +673,7 @@
    SUBROUTINE set_fossil_fabric 
 
    USE comvar
+   USE fabstore
    USE omp_lib
    USE hdf5    
 
@@ -744,17 +765,11 @@
       IF(rr >= mx2minfab .AND. rr <= mx2maxfab) THEN
       IF(cr >= mx3minfab .AND. cr <= mx3maxfab) THEN
 
-         IF(fsemod == 0) THEN
+         IF(fsemod == 0 .AND. texmod == 0) THEN
 
-         odf(m,:) = odf0
-         acs(:,:,:,m) = acs00
-         IF(rocktype(m) == 1) THEN
-            acs_ens(:,:,:,m) = acs_ens00
-            odf_ens(m,:) = odf_ens0
-         ELSE
-            acs_ens(:,:,:,m) = acs0
-            odf_ens(m,:) = 1d0/REAL(size3**3)
-         END IF
+         CALL fab_reset(m)
+         CALL fab_putacs(1,m,acs00,odf0)
+         IF(rocktype(m) == 1) CALL fab_putacs(2,m,acs_ens00,odf_ens0)
 
          END IF
 
@@ -776,6 +791,7 @@
    SUBROUTINE rottensor(m)
 
    USE comvar
+   USE fabstore
    USE omp_lib
 
    IMPLICIT NONE
@@ -784,7 +800,8 @@
 
    DOUBLE PRECISION :: phi1,theta,phi2,angle0,angle01,lr,cr
    DOUBLE PRECISION, DIMENSION(3) :: a,b
-   DOUBLE PRECISION, DIMENSION(3,3) :: acs1,acs2,acs_ens2,fse1
+   DOUBLE PRECISION, DIMENSION(3,3) :: acs1,acs2,r1,r2,fse1
+   REAL(wk) :: qm(size,4),fmk(size)
    ! eulerian angles
 
    !In D-REX_S, the vertical direction is axis 2, which coincide with the
@@ -817,8 +834,8 @@
       Fij(j,k,m) = Fij(j,k,m) + acs1(j,p)*acs1(k,q)*fse1(p,q)
    END DO; END DO; END DO; END DO
 
-   !Rotate cosine direction matrix with 2 separate rotations
-   IF(fsemod == 0) THEN
+   !Rotate crystals with 2 separate rotations
+   IF(fsemod == 0 .AND. texmod == 0) THEN
 
    !the minus sign is because we need counter-clockwise rotation
    angle0=-phi1/deg2rad
@@ -834,19 +851,16 @@
    CALL rot3D(acs2,acs1,a,-angle0)
    b(:)=acs1(:,1)
   
-   DO i=1,size
+   ! First rotate around the z-axis by long, then around the new x-axis by colat
+   CALL rot3D(acs2,r1,a,angle0)
+   CALL rot3D(r1,r2,b,angle01)
 
-      ! First rotate around the z-axis by long
-      acs2(:,:) = acs(i,:,:,m)
-      acs_ens2(:,:) = acs_ens(i,:,:,m)
-      CALL rot3D(acs2,acs(i,:,:,m),a,angle0)
-      CALL rot3D(acs_ens2,acs_ens(i,:,:,m),a,angle0)
+   DO i=1,2
 
-      ! Second rotate around the new x-axis by colat
-      acs2(:,:) = acs(i,:,:,m)
-      acs_ens2(:,:) = acs_ens(i,:,:,m)
-      CALL rot3D(acs2,acs(i,:,:,m),b,angle01)
-      CALL rot3D(acs_ens2,acs_ens(i,:,:,m),b,angle01)
+      IF(.NOT. ALLOCATED(fab(i,m)%b) .AND. i == 2 .AND. rocktype(m) /= 1) CYCLE
+      CALL fab_get(i,m,qm,fmk)
+      CALL fab_rotate(size,r2,qm)
+      CALL fab_put(i,m,qm,fmk)
    
    END DO
 

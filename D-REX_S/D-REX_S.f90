@@ -45,6 +45,7 @@
    PROGRAM DREX_S  
 
    USE comvar
+   USE fabstore
    USE hdf5    
 
    IMPLICIT NONE
@@ -61,6 +62,8 @@
    DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: f1_ol,f1_opx
    DOUBLE PRECISION, DIMENSION(:,:,:), ALLOCATABLE :: acs_ol,acs_opx
    DOUBLE PRECISION, DIMENSION(:,:,:), ALLOCATABLE :: ph_ol,th_ol,ps_ol
+   DOUBLE PRECISION, DIMENSION(:,:,:), ALLOCATABLE :: acsout
+   DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: odfout
    ! average orientation of a-axis
    DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: perc_a,perc_anis,perc_hexa,perc_tetra,perc_ortho,perc_mono,perc_tri
    ! percentage of S wave anisotropy
@@ -77,6 +80,8 @@
    CALL init0
 
    fractvoigt0 = fractvoigt
+
+   ALLOCATE(acsout(size,3,3),odfout(size))
 
    anisnum = 1000
    ALLOCATE(phi_a(anisnum,3))
@@ -167,11 +172,13 @@
       nx(1)=size
       nx(2)=3
       nx(3)=3
-      CALL loadsave_double(0,3,file_id,nx(1:3),H5T_NATIVE_DOUBLE,acs(:,:,:,1),'acs',1)
-      CALL loadsave_double(0,1,file_id,nx(1:1),H5T_NATIVE_DOUBLE,odf(1,:),'odf',1)
+      CALL fab_getacs(1,1,acsout,odfout)
+      CALL loadsave_double(0,3,file_id,nx(1:3),H5T_NATIVE_DOUBLE,acsout,'acs',1)
+      CALL loadsave_double(0,1,file_id,nx(1:1),H5T_NATIVE_DOUBLE,odfout,'odf',1)
       IF(rocktype(1) == 1 .AND. Xol(1) < 1.d0) THEN
-         CALL loadsave_double(0,3,file_id,nx(1:3),H5T_NATIVE_DOUBLE,acs_ens(:,:,:,1),'acs_ens',1)
-         CALL loadsave_double(0,1,file_id,nx(1:1),H5T_NATIVE_DOUBLE,odf_ens(1,:),'odf_ens',1)
+         CALL fab_getacs(2,1,acsout,odfout)
+         CALL loadsave_double(0,3,file_id,nx(1:3),H5T_NATIVE_DOUBLE,acsout,'acs_ens',1)
+         CALL loadsave_double(0,1,file_id,nx(1:1),H5T_NATIVE_DOUBLE,odfout,'odf_ens',1)
       END IF
 
       ELSE
@@ -450,11 +457,13 @@
       nx(1)=size
       nx(2)=3
       nx(3)=3
-      CALL loadsave_double(0,3,file_id,nx(1:3),H5T_NATIVE_DOUBLE,acs(:,:,:,1),'acs',1)
-      CALL loadsave_double(0,1,file_id,nx(1:1),H5T_NATIVE_DOUBLE,odf(1,:),'odf',1)
+      CALL fab_getacs(1,1,acsout,odfout)
+      CALL loadsave_double(0,3,file_id,nx(1:3),H5T_NATIVE_DOUBLE,acsout,'acs',1)
+      CALL loadsave_double(0,1,file_id,nx(1:1),H5T_NATIVE_DOUBLE,odfout,'odf',1)
       IF(rocktype(1) == 1 .AND. Xol(1) < 1.d0) THEN
-         CALL loadsave_double(0,3,file_id,nx(1:3),H5T_NATIVE_DOUBLE,acs_ens(:,:,:,1),'acs_ens',1)
-         CALL loadsave_double(0,1,file_id,nx(1:1),H5T_NATIVE_DOUBLE,odf_ens(1,:),'odf_ens',1)
+         CALL fab_getacs(2,1,acsout,odfout)
+         CALL loadsave_double(0,3,file_id,nx(1:3),H5T_NATIVE_DOUBLE,acsout,'acs_ens',1)
+         CALL loadsave_double(0,1,file_id,nx(1:1),H5T_NATIVE_DOUBLE,odfout,'odf_ens',1)
       END IF
    
    ELSE
@@ -501,6 +510,7 @@
    SUBROUTINE init0
 
    USE comvar
+   USE fabstore
    USE hdf5  
 
    IMPLICIT NONE
@@ -651,29 +661,17 @@
 
    IF(texmod == 0) THEN
 
-!!! allocation of the dimensions of the arrays
+!!! Same grain size and initial orientations acs0, constants of the slip systems
 
-   ALLOCATE(odf(1,size))
-   ALLOCATE(odf_ens(1,size))
-   ALLOCATE(acs(size,3,3,1),acs_ens(size,3,3,1))
-
-!!! Set random initial LPO and same grain size
-
-   DO i = 1 , 1        
-
-      odf(i,:) = 1d0/REAL(size3**3)
-      odf_ens(i,:) = odf(i,:)
-      acs(:,:,:,i) = acs0
-      acs_ens(:,:,:,i) = acs0
-
-   END DO
+   CALL fab_init(1,size,acs0)
+   CALL fab_setup(size,tau,stressexp,lambda,Mob,chi,Xol)
 
    ELSE
 
-   ALLOCATE(pham(1,nbox,nbox,nbox),pha0(nbox,nbox,nbox))
-   ALLOCATE(tham(1,nbox,nbox,nbox),tha0(nbox,nbox,nbox))
-   ALLOCATE(psam(1,nbox,nbox,nbox),psa0(nbox,nbox,nbox))
-   ALLOCATE(fm(1,nbox,nbox,nbox),fm_nodrx(1,nbox,nbox,nbox),f0(nbox,nbox,nbox))
+   ALLOCATE(pham(nbox,nbox,nbox,1),pha0(nbox,nbox,nbox))
+   ALLOCATE(tham(nbox,nbox,nbox,1),tha0(nbox,nbox,nbox))
+   ALLOCATE(psam(nbox,nbox,nbox,1),psa0(nbox,nbox,nbox))
+   ALLOCATE(fm(nbox,nbox,nbox,1),fm_nodrx(nbox,nbox,nbox,1),f0(nbox,nbox,nbox))
    rocktype(1) = 1
 
    dph = pi/REAL(nbox)
@@ -690,11 +688,11 @@
      f0(i,j,k) = 1.d0
    ENDDO; ENDDO; ENDDO
 
-   pham(1,:,:,:) = pha0
-   tham(1,:,:,:) = tha0
-   psam(1,:,:,:) = psa0
-   fm(1,:,:,:) = f0
-   fm_nodrx(1,:,:,:) = f0
+   pham(:,:,:,1) = REAL(pha0,wk)
+   tham(:,:,:,1) = REAL(tha0,wk)
+   psam(:,:,:,1) = REAL(psa0,wk)
+   fm(:,:,:,1) = REAL(f0,wk)
+   fm_nodrx(:,:,:,1) = REAL(f0,wk)
 
    END IF
 

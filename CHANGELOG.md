@@ -32,6 +32,34 @@ Release of [`ECOMAN2.0-geodynamics`](https://github.com/mfaccenda/ECOMAN2.0-geod
 
 --------------------------------------------------------------------------------------------
 
+## Optimised version of ECOMAN3.0-geodynamics.Beta - 2026-12-24
+
+Same physics, input and output files. Before the corrections listed below, the elastic tensors differ from those of the Beta version by < 2e-4 (relative).
+
+Corrections (2026-12-25) in `D_REX_M`:
+   - `tensor_calc.f90`: the Reuss average of aggregates with an isotropic minor phase (garnet, MgO) uses the compliance of that phase, not its stiffness. Changes rocktypes 2, 4 and 5 when Xol < 100% and fractvoigt < 100%
+   - `tensor_calc.f90`: isotropic main phases are included in the average when ptmod = 0 (rocktype 3 with D-REX; rocktypes 2 to 5 with ODFTEX and Xol = 100%)
+   - `eulerian2D.f90`, `eulerian3D.f90`: sign of the intermediate Runge-Kutta positions of aggregates that cross the upper periodic boundary
+   - `strainLPO.f90`: cycles with 1 to 1.5% strain are now divided in two strain steps. Before, the strain above 1% was lost
+
+File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangian`, `3Dfse`, `azianis` and `psitomo` files has 5 digits in all programs (before, `D_REX_M` used 5 digits, `VIZTOMO`, `VIZVISC` and the cookbooks used 4). `cookbooks/rename_vtp_files.sh` renames existing `vtp` files
+
+- `D_REX_S`, `D_REX_M`:
+   - `fabric.f90` (new): rates of crystal rotation and grain boundary migration computed in the crystal frame, orientations as quaternions, vectorised; compact storage of the fabrics, allocated on demand
+   - `fabric_kind_sp.f90`, `fabric_kind_dp.f90` (new): working precision, selected in `bash_compile`
+   - `strainLPO.f90`: uses `fabric.f90`; `deriv` removed; `eigen_fse` does not modify the FSE
+   - `tensor_calc.f90`: 6x6 averaging for Voigt and Reuss at once
+   - `odfdrx.f90`: vectorised, aggregate index last
+
+- `D_REX_M`:
+   - trajectories stored as 2 byte displacements (`DREX_TRAJ=0`: as before)
+   - option `DREX_DSMERGE`: merges small strain increments (default 0 = off)
+   - runs with a single MPI process
+   - aggregates deleted at the start (yin-yang grids) are not processed
+   - the unused serial routine `stifftenzsave` has been removed
+
+--------------------------------------------------------------------------------------------
+
 Release of [`ECOMAN3.0-geodynamics.Beta`](https://github.com/mfaccenda/ECOMAN3.0-geodynamics.Beta.git)
  
 ### Major changes relative to ECOMAN2.0

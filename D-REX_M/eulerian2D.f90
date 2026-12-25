@@ -57,10 +57,14 @@
 
    INTEGER :: i1,i2 
 
-   i1 = 1; i2 = 1
+   !First guess for regular grids, then the same search as for irregular grids
+   i1 = MAX(1,MIN(nx1-1,INT(MAX(-1d0,MIN(DBLE(nx1),(x10-x1min)/x1stp)))+1))
+   i2 = MAX(1,MIN(nx2-1,INT(MAX(-1d0,MIN(DBLE(nx2),(x20-x2min)/x2stp)))+1))
 
+   DO WHILE (i1 > 1 .AND. X1(MAX(i1,1)) >= x10) ; i1 = i1-1 ; ENDDO
    DO WHILE (X1(i1+1) .LT. x10 .AND. i1 .LT. nx1-1) ; i1 = i1+1 ; ENDDO
 
+   DO WHILE (i2 > 1 .AND. X2(MAX(i2,1)) >= x20) ; i2 = i2-1 ; ENDDO
    DO WHILE (X2(i2+1) .LT. x20 .AND. i2 .LT. nx2-1) ; i2 = i2+1 ; ENDDO
       
    RETURN
@@ -454,7 +458,7 @@
    !!! Check for periodicity along x2
    IF(x2periodic > 0) THEN
       IF(X2i < x2min) X2i = x2max + X2i - x2min
-      IF(X2i > x2max) X2i = x2min - X2i - x2max
+      IF(X2i > x2max) X2i = x2min + X2i - x2max
    ELSE
       IF(X2i < x2min) X2i = x2min ; IF (X2i > x2max) X2i = x2max
    END IF
@@ -480,7 +484,7 @@
    !!! Check for periodicity along x2
    IF(x2periodic > 0) THEN
       IF(X2i < x2min) X2i = x2max + X2i - x2min
-      IF(X2i > x2max) X2i = x2min - X2i - x2max
+      IF(X2i > x2max) X2i = x2min + X2i - x2max
    ELSE
       IF(X2i < x2min) X2i = x2min ; IF (X2i > x2max) X2i = x2max
    END IF
@@ -506,7 +510,7 @@
    !!! Check for periodicity along x2
    IF(x2periodic > 0) THEN
       IF(X2i < x2min) X2i = x2max + X2i - x2min
-      IF(X2i > x2max) X2i = x2min - X2i - x2max
+      IF(X2i > x2max) X2i = x2min + X2i - x2max
    ELSE
       IF(X2i < x2min) X2i = x2min ; IF (X2i > x2max) X2i = x2max
    END IF

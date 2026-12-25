@@ -46,7 +46,7 @@
 !!! subroutine lagrangian_output, saving fse, hexagonal symmetry axis, etc. !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE lagrangian_output(dt_str4,cijkl_dir,output_dir)
+   SUBROUTINE lagrangian_output(dt_str5,cijkl_dir,output_dir)
 
    USE comvar
    USE omp_lib
@@ -87,7 +87,7 @@
    CHARACTER (len=*) :: cijkl_dir,output_dir
    CHARACTER (len(trim(cijkl_dir))) :: str1
    CHARACTER (len(trim(output_dir))) :: str2
-   CHARACTER (4) :: dt_str4
+   CHARACTER (5) :: dt_str5
    INTEGER(HID_T)  :: file_id, group_id, dataspace_id, dataset_id, attr_id, dcpl,memtype ! Handles
    INTEGER     ::   error  ! Error flag
    DOUBLE PRECISION :: dum_db(5)
@@ -95,7 +95,7 @@
    str1=trim(cijkl_dir)
    str2=trim(output_dir)
 
-   filename = str2//'lagrangian'//dt_str4//'.h5'
+   filename = str2//'lagrangian'//dt_str5//'.h5'
 
 !!! Select aggregates with sufficient deformation
    ln_fse_num = 0
@@ -208,7 +208,7 @@ IF(spomod > 0) THEN
    !Load velocity field and compute Dij 
    IF(spomod > 1) THEN
 
-      CALL load(dt_str4,cijkl_dir)
+      CALL load(dt_str5,cijkl_dir)
 
       !Read porosity from geodynamic model
       IF(meltspomod > 0) CALL readmeltcontent(cijkl_dir)    
@@ -387,7 +387,7 @@ IF(spomod > 0) THEN
    !!! Write infos in hdf5 format for SKS splitting modeling
    command = 'mkdir '//str2//'SPO/'
    CALL SYSTEM(command)
-   filename = str2//'SPO/Cijkl'//dt_str4//'.h5'
+   filename = str2//'SPO/Cijkl'//dt_str5//'.h5'
 
    CALL H5open_f (error)
 
@@ -452,7 +452,7 @@ IF(spomod > 0) THEN
    CALL H5close_f(error)
    !Close FORTRAN interface.
 
-   filename = str2//'lagrangian'//dt_str4//'.h5'
+   filename = str2//'lagrangian'//dt_str5//'.h5'
 
    IF(fseminmod == 0 .AND. fsemaxmod == 0 .AND. TIaxismod == 0 .AND. vpmaxmod == 0 .AND. dvsmaxmod == 0) RETURN
 
@@ -665,7 +665,7 @@ END IF
    CALL H5close_f(error)
   
    !Make xmf file for visualization in Paraview
-   filenamexmf = str2//'XDMF.lagrangian'//dt_str4//'.xmf'
+   filenamexmf = str2//'XDMF.lagrangian'//dt_str5//'.xmf'
 
    OPEN(19,file=filenamexmf,status='replace')
    WRITE(19,'(a)') '<?xml version="1.0" ?>'
@@ -679,61 +679,61 @@ END IF
    WRITE(19,*) ' '
    WRITE(19,'(a,i0,a)') '          <Topology Type="POLYVERTEX" NodesPerElement="',ln_fse_num,'"> </Topology>'
    WRITE(19,'(a)') '          <Geometry Type="XYZ">'
-   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str4,'.h5:/xyz </DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/xyz </DataItem>'
    WRITE(19,'(a)') '          </Geometry>'
    WRITE(19,'(a)') ' '
    
    IF(rocktypemod .NE. 0) THEN
       WRITE(19,'(a)') '          <Attribute Type="Scalar" Center="Node" Name="rocktype">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str4,'.h5:/rocktype</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/rocktype</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
    END IF
 
    IF(fseminmod .NE. 0) THEN
       WRITE(19,'(a)') '          <Attribute Type="Vector" Center="Node" Name="fsemin">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str4,'.h5:/fse_min</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/fse_min</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
    END IF
    
    IF(fsemaxmod .NE. 0) THEN
       WRITE(19,'(a)') '          <Attribute Type="Vector" Center="Node" Name="fsemax">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str4,'.h5:/fse_max</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/fse_max</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
    END IF
    
    IF(TIaxismod .NE. 0) THEN
       WRITE(19,'(a)') '          <Attribute Type="Vector" Center="Node" Name="TIaxis">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str4,'.h5:/TIaxis</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/TIaxis</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
       WRITE(19,'(a)') '          <Attribute Type="Scalar" Center="Node" Name="perc_anis">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str4,'.h5:/perc_anis</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/perc_anis</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
       WRITE(19,'(a)') '          <Attribute Type="Scalar" Center="Node" Name="perc_hexa">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str4,'.h5:/perc_hexa</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/perc_hexa</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
       WRITE(19,'(a)') '          <Attribute Type="Scalar" Center="Node" Name="perc_ortho">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str4,'.h5:/perc_ortho</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/perc_ortho</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
       WRITE(19,'(a)') '          <Attribute Type="Scalar" Center="Node" Name="perc_tetra">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str4,'.h5:/perc_tetra</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/perc_tetra</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
       WRITE(19,'(a)') '          <Attribute Type="Scalar" Center="Node" Name="perc_mono">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str4,'.h5:/perc_mono</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/perc_mono</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
       WRITE(19,'(a)') '          <Attribute Type="Scalar" Center="Node" Name="perc_tri">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str4,'.h5:/perc_tri</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/perc_tri</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
    END IF
    
    IF(vpmaxmod .NE. 0) THEN
       WRITE(19,'(a)') '          <Attribute Type="Vector" Center="Node" Name="vpmax">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str4,'.h5:/vpmax</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/vpmax</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
    END IF
    
    IF(dvsmaxmod .NE. 0) THEN
       WRITE(19,'(a)') '          <Attribute Type="Vector" Center="Node" Name="dvsmax">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str4,'.h5:/dvsmax</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/dvsmax</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
    END IF
    
@@ -781,7 +781,7 @@ END IF
 !$omp end parallel
 
    !!! Write infos in hdf5 format
-   filename = str2//'3Dfse'//dt_str4//'.h5'
+   filename = str2//'3Dfse'//dt_str5//'.h5'
 
    !Initialize FORTRAN interface.
 
@@ -850,7 +850,7 @@ END IF
    CALL H5close_f(error)
   
    !Make xmf file for visualization in Paraview
-   filenamexmf = str2//'XDMF.3Dfse'//dt_str4//'.xmf'
+   filenamexmf = str2//'XDMF.3Dfse'//dt_str5//'.xmf'
 
    OPEN(19,file=filenamexmf,status='replace')
    WRITE(19,'(a)') '<?xml version="1.0" ?>'
@@ -864,17 +864,17 @@ END IF
    WRITE(19,*) ' '
    WRITE(19,'(a,i0,a)') '          <Topology Type="POLYVERTEX" NodesPerElement="',marknum,'"> </Topology>'
    WRITE(19,'(a)') '          <Geometry Type="XYZ">'
-   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',marknum,' 3">3Dfse',dt_str4,'.h5:/xyz </DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',marknum,' 3">3Dfse',dt_str5,'.h5:/xyz </DataItem>'
    WRITE(19,'(a)') '          </Geometry>'
    WRITE(19,'(a)') ' '
    
 
    WRITE(19,'(a)') '          <Attribute Type="Tensor" Center="Node" Name="Left stretch tensor">'
-   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',marknum,' 9">3Dfse',dt_str4,'.h5:/V</DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',marknum,' 9">3Dfse',dt_str5,'.h5:/V</DataItem>'
    WRITE(19,'(a)') '          </Attribute>'
 
    WRITE(19,'(a)') '          <Attribute Type="Scalar" Center="Node" Name="rocktype">' 
-   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',marknum,' 1">3Dfse',dt_str4,'.h5:/rocktype</DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',marknum,' 1">3Dfse',dt_str5,'.h5:/rocktype</DataItem>'
    WRITE(19,'(a)') '          </Attribute>' 
 
    WRITE(19,'(a)') ' '
@@ -927,7 +927,7 @@ END IF
    IMPLICIT NONE
 
    CHARACTER(500) :: filename
-   CHARACTER(4) :: dt_str4
+   CHARACTER(5) :: dt_str5
    CHARACTER (len=*) :: cijkl_dir
    INTEGER :: i,j,k,xnum,ynum,znum,m,m1,dum_int(3)
    DOUBLE PRECISION :: xstp,ystp,zstp,dx,dy,dz

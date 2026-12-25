@@ -416,6 +416,11 @@ contains
       Ranknnmrk = allmrk
       nnmrk     = allmrk
 
+      ! Pointers used by the output routine
+      if ( .not. allocated(ptnmrk) ) allocate(ptnmrk(2))
+      ptnmrk(1) = 1
+      ptnmrk(2) = allmrk + 1
+
       RankCompDom = CompDom
 
    endif

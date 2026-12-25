@@ -12,6 +12,7 @@
    SUBROUTINE ODFDRX(odfmode,tid,m,fractdisl,f1_ol,f1_opx,acs_ol,acs_opx)
 
    USE comvar
+   USE fabric_kind
 
 !  Calculates evolution of ODF with active drx (new one-parameter model)
 !  Accepts an arbitrary velocity gradient tensor (assumed constant in time)
@@ -61,6 +62,15 @@
    rmax = Mob(rocktype(m))
    ilimit = 0
    ideg = 1
+
+   pha = pham(:,:,:,m)
+   tha = tham(:,:,:,m)
+   psa = psam(:,:,:,m)
+   f   =   fm(:,:,:,m)
+   f_nodrx   =   fm_nodrx(:,:,:,m)
+
+!Compute odf evolution
+   IF(odfmode == 0) THEN
 
    !Strain rate tensor
    sr = e(tid,:,:)
@@ -115,15 +125,6 @@
    !Dimensionalize rlam
    !rlam = rlam *eii     
 
-   pha = pham(m,:,:,:)
-   tha = tham(m,:,:,:)
-   psa = psam(m,:,:,:)
-   f   =   fm(m,:,:,:)
-   f_nodrx   =   fm_nodrx(m,:,:,:)
-
-!Compute odf evolution
-   IF(odfmode == 0) THEN
-
       DO nnum = 1, ntint  ! start of time-stepping loop
 
    !taustart = (nt - 1)*dtau
@@ -144,11 +145,11 @@
       ENDDO  ! end of time-stepping loop
 
       !Save the new ODF
-      pham(m,:,:,:) = pha
-      tham(m,:,:,:) = tha
-      psam(m,:,:,:) = psa
-      fm(m,:,:,:) = f   
-      fm_nodrx(m,:,:,:) = f_nodrx   
+      pham(:,:,:,m) = REAL(pha,wk)
+      tham(:,:,:,m) = REAL(tha,wk)
+      psam(:,:,:,m) = REAL(psa,wk)
+      fm(:,:,:,m) = REAL(f,wk)
+      fm_nodrx(:,:,:,m) = REAL(f_nodrx,wk)
 
 !Save ODF to 1D array for Ol and Opx
    ELSE
@@ -215,52 +216,49 @@
 !  (ph2,th2,ps2): final Eulerian angles
 !  isteptype = 1: Euler half-step by dtau/2 to advance Eulerian angles along characteristics
 !  isteptype = 2: full midpoint time step by dtau; also advances the ODF
+!  Intrinsic spin psdot = a1.sr.a2 and its derivative w/r to psi, a2.sr.a2 - a1.sr.a1 (as in
+!  PSDOT_CALC_GENERAL, because da1/dpsi = a2 and da2/dpsi = -a1), a1,a2 = 1st and 2nd crystal axes
    IMPLICIT NONE
-   INTEGER :: i,j,k,nbox,ilimit,isteptype
-   DOUBLE PRECISION :: rlam,c1,dt,cph,sph,phdot_ext,thdot_ext,psdot_ext,drx,psdot_int,phdot, &
-    thdot,psdot,divpsdot,zero,lnf,lnf_nodrx
-   DOUBLE PRECISION, DIMENSION(nbox,nbox,nbox) :: ph1,th1,ps1,ph2,th2,ps2,phm,thm,psm,f,f_nodrx        
+   INTEGER :: i,nbox,ilimit,isteptype
+   DOUBLE PRECISION :: rlam,c1,dt,cph,sph,cth,sth,cps,sps,phdot,thdot,psdot,divpsdot,fint,x
+   DOUBLE PRECISION :: a11,a12,a13,a21,a22,a23,b1,b2,b3,s11,s22,s33,s12,s23,s31,o1,o2,o3
+   DOUBLE PRECISION, DIMENSION(nbox**3) :: ph1,th1,ps1,ph2,th2,ps2,phm,thm,psm,f,f_nodrx        
    DOUBLE PRECISION, DIMENSION(3,3) :: sr
    DOUBLE PRECISION, DIMENSION(3) :: omdot
 
-   zero = 0.0d0
+   s11 = sr(1,1) ; s22 = sr(2,2) ; s33 = sr(3,3) ; s12 = sr(1,2) ; s23 = sr(2,3) ; s31 = sr(3,1)
+   o1 = omdot(1) ; o2 = omdot(2) ; o3 = omdot(3)
+   fint = 1d0 ; IF(ilimit == 1) fint = 0d0 ! no intrinsic spin and drx when the FSE is limited
 
-   DO i = 1, nbox; DO j = 1, nbox; DO k = 1, nbox
-     cph = dcos(phm(i,j,k)) 
-     sph = dsin(phm(i,j,k))
-     phdot_ext = omdot(3) + (omdot(2)*cph - omdot(1)*sph)/dtan(thm(i,j,k))
-     thdot_ext = omdot(1)*cph + omdot(2)*sph
-     psdot_ext = (omdot(1)*sph - omdot(2)*cph)/dsin(thm(i,j,k))
-     if (ilimit.eq.1) then
-       drx = zero
-       psdot_int = zero
-       divpsdot = zero
-       phdot = phdot_ext
-       thdot = thdot_ext
-       psdot = psdot_ext
-     else
-        CALL PSDOT_CALC_GENERAL(phm(i,j,k),thm(i,j,k),psm(i,j,k),sr,psdot_int,divpsdot)
-        phdot = phdot_ext
-        thdot = thdot_ext
-        psdot = psdot_ext + psdot_int
-        IF (isteptype.eq.2) then
-           drx = rlam*(c1 + 2.d0*psdot_int**2)
-           !lnf = dlog(f(i,j,k))
-           !lnf = lnf + dt*(drx - divpsdot)
-           !f(i,j,k) = dexp(lnf)
-           lnf = dt*(drx - divpsdot)
-           f(i,j,k) = f(i,j,k)*dexp(lnf)
-           !lnf_nodrx = dlog(f_nodrx(i,j,k))
-           !lnf_nodrx = lnf_nodrx - dt*divpsdot
-           !f_nodrx(i,j,k) = dexp(lnf_nodrx)
-           lnf = -dt*divpsdot
-           f_nodrx(i,j,k) = f_nodrx(i,j,k)*dexp(lnf)
-        ENDIF
-     endif
-     ph2(i,j,k) = ph1(i,j,k) + dt*phdot
-     th2(i,j,k) = th1(i,j,k) + dt*thdot
-     ps2(i,j,k) = ps1(i,j,k) + dt*psdot
-   ENDDO; ENDDO; ENDDO
+!$omp simd private(cph,sph,cth,sth,cps,sps,a11,a12,a13,a21,a22,a23,b1,b2,b3,x,phdot,thdot,psdot,divpsdot)
+   DO i = 1, nbox**3
+     cph = COS(phm(i)) ; sph = SIN(phm(i))
+     cth = COS(thm(i)) ; sth = SIN(thm(i))
+     cps = COS(psm(i)) ; sps = SIN(psm(i))
+
+     a11 =  cps*cph - cth*sph*sps ; a12 =  cps*sph + cth*cph*sps ; a13 = sps*sth
+     a21 = -sps*cph - cth*sph*cps ; a22 = -sps*sph + cth*cph*cps ; a23 = cps*sth
+     b1 = s11*a21 + s12*a22 + s31*a23
+     b2 = s12*a21 + s22*a22 + s23*a23
+     b3 = s31*a21 + s23*a22 + s33*a23
+
+     !Extrinsic + intrinsic spin
+     x = o2*cph - o1*sph
+     psdot = fint*(a11*b1 + a12*b2 + a13*b3)
+     divpsdot = fint*(a21*b1 + a22*b2 + a23*b3 - a11*(s11*a11+s12*a12+s31*a13) &
+              - a12*(s12*a11+s22*a12+s23*a13) - a13*(s31*a11+s23*a12+s33*a13))
+     phdot = o3 + x*cth/sth
+     thdot = o1*cph + o2*sph
+
+     IF(isteptype == 2) THEN
+        f(i) = f(i)*EXP(dt*(fint*rlam*(c1 + 2.d0*psdot**2) - divpsdot))
+        f_nodrx(i) = f_nodrx(i)*EXP(-dt*divpsdot)
+     END IF
+
+     ph2(i) = ph1(i) + dt*phdot
+     th2(i) = th1(i) + dt*thdot
+     ps2(i) = ps1(i) + dt*(psdot - x/sth)
+   ENDDO
 
    END SUBROUTINE STEP
 

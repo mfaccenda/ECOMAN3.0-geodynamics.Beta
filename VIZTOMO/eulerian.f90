@@ -46,7 +46,7 @@
 !!! subroutine eulerian_output, saving Vp,Vs,dVp,dVs,radial & azimuthal anisi, etc. !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-SUBROUTINE eulerian_output(dt_str4,cijkl_dir,output_dir)
+SUBROUTINE eulerian_output(dt_str5,cijkl_dir,output_dir)
 
 USE comvar
 USE hdf5   
@@ -83,7 +83,7 @@ CHARACTER (500) :: filename,filenamexmf
 CHARACTER (len=*) :: cijkl_dir,output_dir
 CHARACTER (len(trim(cijkl_dir))) :: str1
 CHARACTER (len(trim(output_dir))) :: str2
-CHARACTER (4) :: dt_str4
+CHARACTER (5) :: dt_str5
 INTEGER(HID_T)  :: file_id, group_id, dataspace_id, dataset_id, attr_id, dcpl,memtype ! Handles
 INTEGER     ::   error  ! Error flag
    
@@ -472,7 +472,7 @@ IF(psitomomod > 0) THEN
    print *,''
    
    ! Create a new file using default properties.
-   filename = str2//'psitomo'//dt_str4//'.dat'
+   filename = str2//'psitomo'//dt_str5//'.dat'
   
    OPEN(unit = 10, access = "sequential", action = "write", &
         status = "replace", file = filename, form = "formatted") 
@@ -1046,7 +1046,7 @@ END IF
 IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. azimod > 0) THEN
 
    ! Create a new file using default properties.
-   filename = str2//'eulerian'//dt_str4//'.h5'
+   filename = str2//'eulerian'//dt_str5//'.h5'
   
    !Initialize FORTRAN interface.
    CALL H5open_f (error)
@@ -1231,7 +1231,7 @@ END IF
 !Make xmf file for visualization in Paraview
 IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. (dimensions == 2 .AND. azimod > 0)) THEN
    
-   filenamexmf = str2//'XDMF.eulerian'//dt_str4//'.xmf'
+   filenamexmf = str2//'XDMF.eulerian'//dt_str5//'.xmf'
 
    OPEN(19,file=filenamexmf,status='replace')
    WRITE(19,'(a)') '<?xml version="1.0" ?>'
@@ -1248,11 +1248,11 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. (dimensions == 2 .A
    IF(dimensions == 3 .OR. (dimensions == 2 .AND. replicateZmod > 0 .AND. nx31 > 1)) THEN
 
    WRITE(19,'(a,i0,a)') '         <Topology Type="Hexahedron" NumberOfElements="',cellnum,'">'
-   WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" DataType="Int"  Dimensions="',cellnum,' 8">eulerian',dt_str4,'.h5:/connectivity</DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" DataType="Int"  Dimensions="',cellnum,' 8">eulerian',dt_str5,'.h5:/connectivity</DataItem>'
    WRITE(19,'(a)') '         </Topology>'
 
    WRITE(19,'(a)') '         <Geometry Type="XYZ">'
-   WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 3">eulerian',dt_str4,'.h5:/vertices </DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 3">eulerian',dt_str5,'.h5:/vertices </DataItem>'
    WRITE(19,'(a)') '         </Geometry>'
    WRITE(19,'(a)') ' '
 
@@ -1260,11 +1260,11 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. (dimensions == 2 .A
    ELSE
    
    WRITE(19,'(a,i0,a)') '         <Topology Type="Quadrilateral" NumberOfElements="',cellnum,'">' 
-   WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" DataType="Int"  Dimensions="',cellnum,' 4">eulerian',dt_str4,'.h5:/connectivity</DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" DataType="Int"  Dimensions="',cellnum,' 4">eulerian',dt_str5,'.h5:/connectivity</DataItem>'
    WRITE(19,'(a)') '         </Topology>'
 
    WRITE(19,'(a)') '         <Geometry Type="XY">'
-   WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 2">eulerian',dt_str4,'.h5:/vertices </DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 2">eulerian',dt_str5,'.h5:/vertices </DataItem>'
    WRITE(19,'(a)') '         </Geometry>'
    WRITE(19,'(a)') ' '
    
@@ -1274,21 +1274,21 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. (dimensions == 2 .A
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="Rho">'
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str4,'.h5:/Rho</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str5,'.h5:/Rho</DataItem>'
       WRITE(19,'(a)') '            </DataItem>'
       WRITE(19,'(a)') '         </Attribute>'
       WRITE(19,'(a)') ' '
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="Vp">' 
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str4,'.h5:/Vp</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str5,'.h5:/Vp</DataItem>'
       WRITE(19,'(a)') '            </DataItem>' 
       WRITE(19,'(a)') '         </Attribute>' 
       WRITE(19,'(a)') ' '
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="Vs">' 
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str4,'.h5:/Vs</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str5,'.h5:/Vs</DataItem>'
       WRITE(19,'(a)') '            </DataItem>' 
       WRITE(19,'(a)') '         </Attribute>' 
       WRITE(19,'(a)') ' '
@@ -1298,14 +1298,14 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. (dimensions == 2 .A
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="dVp">' 
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str4,'.h5:/dVp</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str5,'.h5:/dVp</DataItem>'
       WRITE(19,'(a)') '            </DataItem>' 
       WRITE(19,'(a)') '         </Attribute>' 
       WRITE(19,'(a)') ' '
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="dVs">' 
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str4,'.h5:/dVs</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str5,'.h5:/dVs</DataItem>'
       WRITE(19,'(a)') '            </DataItem>' 
       WRITE(19,'(a)') '         </Attribute>' 
       WRITE(19,'(a)') ' '
@@ -1318,7 +1318,7 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. (dimensions == 2 .A
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="Radial Anisotropy">' 
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str4,'.h5:/RadialAnisotropy</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str5,'.h5:/RadialAnisotropy</DataItem>'
       WRITE(19,'(a)') '            </DataItem>' 
       WRITE(19,'(a)') '         </Attribute>' 
       WRITE(19,'(a)') ' '
@@ -1328,7 +1328,7 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. (dimensions == 2 .A
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="Azimuthal Anisotropy">' 
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str4,'.h5:/AzimuthalAnisotropy</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str5,'.h5:/AzimuthalAnisotropy</DataItem>'
       WRITE(19,'(a)') '            </DataItem>' 
       WRITE(19,'(a)') '         </Attribute>' 
       WRITE(19,'(a)') ' '
@@ -1338,28 +1338,28 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. (dimensions == 2 .A
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="ERpp">' 
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str4,'.h5:/ERpp</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str5,'.h5:/ERpp</DataItem>'
       WRITE(19,'(a)') '            </DataItem>' 
       WRITE(19,'(a)') '         </Attribute>' 
       WRITE(19,'(a)') ' '
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="ERps">' 
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str4,'.h5:/ERps</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str5,'.h5:/ERps</DataItem>'
       WRITE(19,'(a)') '            </DataItem>' 
       WRITE(19,'(a)') '         </Attribute>' 
       WRITE(19,'(a)') ' '
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="ETpp">' 
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str4,'.h5:/ETpp</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str5,'.h5:/ETpp</DataItem>'
       WRITE(19,'(a)') '            </DataItem>' 
       WRITE(19,'(a)') '         </Attribute>' 
       WRITE(19,'(a)') ' '
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="ETps">' 
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str4,'.h5:/ETps</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerian',dt_str5,'.h5:/ETps</DataItem>'
       WRITE(19,'(a)') '            </DataItem>' 
       WRITE(19,'(a)') '         </Attribute>' 
       WRITE(19,'(a)') ' '
@@ -1377,11 +1377,11 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. (dimensions == 2 .A
    WRITE(19,'(a)') ' '
 
    WRITE(19,'(a,i0,a)') '         <Topology Type="Hexahedron" NumberOfElements="',cellnum,'">'
-   WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" DataType="Int"  Dimensions="',cellnum,' 8">eulerianY',dt_str4,'.h5:/connectivity</DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" DataType="Int"  Dimensions="',cellnum,' 8">eulerianY',dt_str5,'.h5:/connectivity</DataItem>'
    WRITE(19,'(a)') '         </Topology>'
 
    WRITE(19,'(a)') '         <Geometry Type="XYZ">'
-   WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 3">eulerianY',dt_str4,'.h5:/vertices </DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 3">eulerianY',dt_str5,'.h5:/vertices </DataItem>'
    WRITE(19,'(a)') '         </Geometry>'
    WRITE(19,'(a)') ' '
 
@@ -1389,21 +1389,21 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. (dimensions == 2 .A
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="Rho">'
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerianY',dt_str4,'.h5:/Rho</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerianY',dt_str5,'.h5:/Rho</DataItem>'
       WRITE(19,'(a)') '            </DataItem>'
       WRITE(19,'(a)') '         </Attribute>'
       WRITE(19,'(a)') ' '
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="Vp">' 
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerianY',dt_str4,'.h5:/Vp</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerianY',dt_str5,'.h5:/Vp</DataItem>'
       WRITE(19,'(a)') '            </DataItem>' 
       WRITE(19,'(a)') '         </Attribute>' 
       WRITE(19,'(a)') ' '
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="Vs">' 
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerianY',dt_str4,'.h5:/Vs</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerianY',dt_str5,'.h5:/Vs</DataItem>'
       WRITE(19,'(a)') '            </DataItem>' 
       WRITE(19,'(a)') '         </Attribute>' 
       WRITE(19,'(a)') ' '
@@ -1413,14 +1413,14 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. (dimensions == 2 .A
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="dVp">' 
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerianY',dt_str4,'.h5:/dVp</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerianY',dt_str5,'.h5:/dVp</DataItem>'
       WRITE(19,'(a)') '            </DataItem>' 
       WRITE(19,'(a)') '         </Attribute>' 
       WRITE(19,'(a)') ' '
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="dVs">' 
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerianY',dt_str4,'.h5:/dVs</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerianY',dt_str5,'.h5:/dVs</DataItem>'
       WRITE(19,'(a)') '            </DataItem>' 
       WRITE(19,'(a)') '         </Attribute>' 
       WRITE(19,'(a)') ' '
@@ -1433,7 +1433,7 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. (dimensions == 2 .A
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="Radial Anisotropy">' 
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerianY',dt_str4,'.h5:/RadialAnisotropy</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerianY',dt_str5,'.h5:/RadialAnisotropy</DataItem>'
       WRITE(19,'(a)') '            </DataItem>' 
       WRITE(19,'(a)') '         </Attribute>' 
       WRITE(19,'(a)') ' '
@@ -1443,28 +1443,28 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. (dimensions == 2 .A
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="ERpp">' 
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerianY',dt_str4,'.h5:/ERpp</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerianY',dt_str5,'.h5:/ERpp</DataItem>'
       WRITE(19,'(a)') '            </DataItem>' 
       WRITE(19,'(a)') '         </Attribute>' 
       WRITE(19,'(a)') ' '
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="ERps">' 
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerianY',dt_str4,'.h5:/ERps</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerianY',dt_str5,'.h5:/ERps</DataItem>'
       WRITE(19,'(a)') '            </DataItem>' 
       WRITE(19,'(a)') '         </Attribute>' 
       WRITE(19,'(a)') ' '
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="ETpp">' 
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerianY',dt_str4,'.h5:/ETpp</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerianY',dt_str5,'.h5:/ETpp</DataItem>'
       WRITE(19,'(a)') '            </DataItem>' 
       WRITE(19,'(a)') '         </Attribute>' 
       WRITE(19,'(a)') ' '
       WRITE(19,'(a)') '         <Attribute Type="Scalar" Center="Node" Name="ETps">' 
       WRITE(19,'(a,i0,a)') '            <DataItem ItemType="HyperSlab" Dimensions="',nodenum,' 1">'
       WRITE(19,'(a,i0,a)') '            <DataItem Dimensions="3 2" Format="XML"> 0 0 1 1 ',nodenum,' 1 </DataItem>'
-      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerianY',dt_str4,'.h5:/ETps</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nodenum,' 1">eulerianY',dt_str5,'.h5:/ETps</DataItem>'
       WRITE(19,'(a)') '            </DataItem>' 
       WRITE(19,'(a)') '         </Attribute>' 
    END IF
@@ -1491,7 +1491,7 @@ IF(yinyang == 2) THEN
 IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. azimod > 0) THEN
 
    ! Create a new file using default properties.
-   filename = str2//'eulerianY'//dt_str4//'.h5'
+   filename = str2//'eulerianY'//dt_str5//'.h5'
   
    !Initialize FORTRAN interface.
    CALL H5open_f (error)
@@ -1614,7 +1614,7 @@ IF(dimensions == 3 .AND. azimod > 0) THEN
 
    print *,'Save azimuthal anisotropy'
    print *,''
-   filename = str2//'azianis'//dt_str4//'.h5'
+   filename = str2//'azianis'//dt_str5//'.h5'
    !Initialize FORTRAN interface.
    CALL H5open_f (error)
 
@@ -1708,7 +1708,7 @@ IF(dimensions == 3 .AND. azimod > 0) THEN
 
    CALL H5close_f(error)
   
-   filenamexmf = str2//'XDMF.azianis'//dt_str4//'.xmf'
+   filenamexmf = str2//'XDMF.azianis'//dt_str5//'.xmf'
 
    OPEN(19,file=filenamexmf,status='replace')
    WRITE(19,'(a)') '<?xml version="1.0" ?>'
@@ -1722,15 +1722,15 @@ IF(dimensions == 3 .AND. azimod > 0) THEN
    WRITE(19,*) ' '
    WRITE(19,'(a,i0,a)') '          <Topology Type="POLYVERTEX" NodesPerElement="',azinum,'"> </Topology>'
    WRITE(19,'(a)') '          <Geometry Type="XYZ">'
-   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',azinum,' 3">azianis',dt_str4,'.h5:/xyz </DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',azinum,' 3">azianis',dt_str5,'.h5:/xyz </DataItem>'
    WRITE(19,'(a)') '          </Geometry>'
    WRITE(19,'(a)') ' '
    WRITE(19,'(a)') '          <Attribute Type="Vector" Center="Node" Name="Azimuthal Anisotropy">'
-   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',azinum,' 3">azianis',dt_str4,'.h5:/Azimuthal Anisotropy</DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',azinum,' 3">azianis',dt_str5,'.h5:/Azimuthal Anisotropy</DataItem>'
    WRITE(19,'(a)') '          </Attribute>'
    WRITE(19,'(a)') ' '
    WRITE(19,'(a)') '          <Attribute Type="Vector" Center="Node" Name="TI axis">'
-   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',azinum,' 3">azianis',dt_str4,'.h5:/TIaxis</DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',azinum,' 3">azianis',dt_str5,'.h5:/TIaxis</DataItem>'
    WRITE(19,'(a)') '          </Attribute>'
    WRITE(19,'(a)') ' '
    WRITE(19,'(a)') '   </Grid>'

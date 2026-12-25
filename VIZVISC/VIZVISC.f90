@@ -49,7 +49,7 @@ USE comvar
 
 IMPLICIT NONE
 
-CHARACTER (4) :: dt_str4
+CHARACTER (5) :: dt_str5
 CHARACTER (500) :: cijkl_dir,output_dir
 INTEGER :: m,t
 DOUBLE PRECISION :: etac,volinc,r1b,r2b,r1,r2
@@ -68,7 +68,7 @@ DO t = Tinit , Tend, Tstep
 
    if(t > Tend) stop
 
-   write(dt_str4,'(i4.4)') t
+   write(dt_str5,'(i5.5)') t
 
    !!! Read crystal aggregates Fij, Cij, etc.
    write(*,*)
@@ -78,7 +78,7 @@ DO t = Tinit , Tend, Tstep
    write(*,'(a)'),' READ AGGREGATE INFOS FROM FILE:'
    write(*,*)
 
-   CALL readcijkl(dt_str4,cijkl_dir)
+   CALL readcijkl(dt_str5,cijkl_dir)
    
    write(*,'(a)'),' READ AGGREGATE INFOS FROM FILE OK!'
    write(*,*)
@@ -154,7 +154,7 @@ DO t = Tinit , Tend, Tstep
       write(*,'(a,i0)'),' Number of aggregates = ',marknum
       write(*,*)
       
-      CALL lagrangian_output(dt_str4,cijkl_dir,output_dir)
+      CALL lagrangian_output(dt_str5,cijkl_dir,output_dir)
    
       write(*,"(a)"),' SAVE LAGRANGIAN AGGREGATES PROPERTIES OK!'
       write(*,*)
@@ -173,7 +173,7 @@ DO t = Tinit , Tend, Tstep
       write(*,"(a)"),' SAVE EULERIAN GRID PROPERTIES  '
       write(*,*)
 
-      CALL eulerian_output(dt_str4,cijkl_dir,output_dir)
+      CALL eulerian_output(dt_str5,cijkl_dir,output_dir)
 
       write(*,"(a)"),' SAVE EULERIAN GRID PROPERTIES OK!'
       write(*,*)
@@ -254,7 +254,7 @@ END SUBROUTINE read_infos
 !!!!!!!!!!!!!!!!!!!!!  Read crystal aggregates elastic tensor !!!!!!!!!!!!!!!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE readcijkl(dt_str4,cijkl_dir)
+   SUBROUTINE readcijkl(dt_str5,cijkl_dir)
 
    USE comvar
    USE hdf5
@@ -262,7 +262,7 @@ END SUBROUTINE read_infos
    IMPLICIT NONE
 
    CHARACTER(500) :: filename
-   CHARACTER(4) :: dt_str4
+   CHARACTER(5) :: dt_str5
    CHARACTER (len=*) :: cijkl_dir
    CHARACTER (len(trim(cijkl_dir))) :: i_dir
    INTEGER :: i,m,m1,dum_int(3)
@@ -274,7 +274,7 @@ END SUBROUTINE read_infos
 
    i_dir=trim(cijkl_dir)
 
-   filename=i_dir//'Cijkl'//dt_str4//'.h5'
+   filename=i_dir//'Cijkl'//dt_str5//'.h5'
 
    write(*,'(a,a)'),' ',trim(filename)
    write(*,*)

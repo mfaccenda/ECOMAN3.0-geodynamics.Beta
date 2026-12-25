@@ -89,7 +89,7 @@ for f = finit:fstp:fend
     t=[dt time]; % array with time infos (in sec or adimensional)
     
     %C)Save arrays in HDF5 format files
-    fname=['vtp', num2str(f,'%.4d'),'.h5'];
+    fname=['vtp', num2str(f,'%.5d'),'.h5'];
     hdf5write(fname,'/Nodes/V1',V1);
     hdf5write(fname,'/Nodes/V2',V2, 'WriteMode', 'append');
     hdf5write(fname,'/Nodes/V3',V3, 'WriteMode', 'append');

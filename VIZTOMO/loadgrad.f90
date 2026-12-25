@@ -46,7 +46,7 @@
 !!! Loading hdf5 files                                                     !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE load(dt_str4,cijkl_dir)
+   SUBROUTINE load(dt_str5,cijkl_dir)
 
    USE comvar
    USE hdf5   
@@ -54,7 +54,7 @@
    IMPLICIT NONE
  
    INTEGER :: i1,i2,i3,i4,t,n1,n2,n3,nx(3),nodenum0,yy
-   CHARACTER (4) :: dt_str4
+   CHARACTER (5) :: dt_str5
    CHARACTER (500) :: filename,str
    CHARACTER (len=*) :: cijkl_dir
    CHARACTER (len(trim(cijkl_dir))) :: str1  
@@ -69,7 +69,7 @@
    basicstag = 1
    
    str1=trim(cijkl_dir)
-   str='vtp'//dt_str4//'.h5'
+   str='vtp'//dt_str5//'.h5'
    write(*,"(a)"),'--------------------------------------------------------'
    write(*,*)
    write(*,'(a,a)'),' LOAD FILE ',trim(str)

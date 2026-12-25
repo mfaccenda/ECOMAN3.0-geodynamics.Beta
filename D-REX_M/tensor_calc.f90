@@ -49,178 +49,120 @@
    SUBROUTINE tensorscalc(m,mtk,mpgpa,Sav1)
 
    USE comvar
+   USE fabstore
 
    IMPLICIT NONE
 
-   INTEGER :: i,j,k,ll,nu,m
-   DOUBLE PRECISION :: mtk,mpgpa,volfract,fintegral
-   DOUBLE PRECISION, DIMENSION(3,3,3,3) :: C0,Cav,CMP,CMP0,CMP2
-   DOUBLE PRECISION, DIMENSION(6,6) :: Sav1,CMP6,Voigt,Reuss
+   INTEGER :: i,j,m
+   DOUBLE PRECISION :: mtk,mpgpa,fintegral
+   DOUBLE PRECISION, DIMENSION(6,6) :: C0,Cav,CMP,CMP0,Sav1,CMP6,Voigt,Reuss
    DOUBLE PRECISION, DIMENSION(nboxnum) :: f1_ol,f1_opx
    DOUBLE PRECISION, DIMENSION(nboxnum,3,3) :: acs_ol,acs_opx
 
-   volfract = 1d0/REAL(nboxnum)      
+   !All 4th order tensors are 6x6 matrices with the index convention of l1,l2 
 
    !Run ODFTEX
-10 IF(texmod > 0 .AND. rocktype(m) == 1 ) CALL ODFDRX(1,0,m,1,f1_ol,f1_opx,acs_ol,acs_opx)
+10 IF(texmod > 0 .AND. rocktype(m) == 1 ) CALL ODFDRX(1,0,m,1d0,f1_ol,f1_opx,acs_ol,acs_opx)
 
-   C0 = 0d0 ; Cav = 0d0 ; CMP = 0d0 ; CMP0 = 0d0 ; CMP2 = 0d0 
-   Sav1 = 0d0 ; CMP6 = 0d0 ; Voigt = 0d0 ; Reuss = 0d0 ; 
+   Cav = 0d0 ; CMP = 0d0 ; Sav1 = 0d0 ; Voigt = 0d0 ; Reuss = 0d0
 
    !!! Major phase
 
-   !!! converting (6,6) to (3,3,3,3) matrix
+   !!! single crystal stiffness and compliance tensors
    CALL S0_2_C0(1,m,mtk,mpgpa,C0,CMP0)
 
+   !Phases without fabric: ringwoodite for D-REX, all but olivine for ODFTEX
+   IF((texmod > 0 .AND. rocktype(m) /= 1) .OR. (texmod == 0 .AND. rocktype(m) == 3)) THEN
 
-   !ODFTEX
-   IF(texmod > 0) THEN
-
-      IF(rocktype(m) == 1) THEN
-         DO nu = 1 , nboxnum
-            IF(fractvoigt > 0d0) CALL Caverage(f1_ol(nu)*Xol(rocktype(m)),acs_ol(nu,:,:),C0,Cav)
-            IF(fractvoigt < 1d0) CALL Caverage(f1_ol(nu)*Xol(rocktype(m)),acs_ol(nu,:,:),CMP0,CMP) 
-         END DO
+      IF(ptmod > 0) THEN
+         !Find isotropic tensor of rock from TD database               
+         CALL isotensor(m,mtk,mpgpa,1,Sav1)
+         RETURN 
       ELSE
-         IF(ptmod > 0) THEN
-            !Find isotropic tensor of rock from TD database               
-            CALL isotensor(m,mtk,mpgpa,1,Sav1)
-            RETURN 
-         ELSE
-            !Find isotropic tensor of major phase and add to total tensor
-            CALL c2sav(C0,Sav1)
-            CALL isotensor(m,mtk,mpgpa,0,Sav1)
-            Voigt = Sav1*Xol(rocktype(m))
-         END IF
+         !Find isotropic tensor of major phase and add to total tensor
+         Sav1 = C0
+         CALL isotensor(m,mtk,mpgpa,0,Sav1)
+         Voigt = Sav1*Xol(rocktype(m))
+         Cav = Voigt
+         CALL isocompliance(Sav1,CMP6)
+         CMP = CMP6*Xol(rocktype(m))
       END IF
 
-   !D-REX_M
    ELSE
 
-      IF(rocktype(m) == 3) THEN
-
-         IF(ptmod > 0) THEN 
-            !Find isotropic tensor of rock from TD database               
-            CALL isotensor(m,mtk,mpgpa,1,Sav1)
-            RETURN
-         ELSE 
-            !Find isotropic tensor of major phase and add to total tensor
-            CALL c2sav(C0,Sav1)
-            CALL isotensor(m,mtk,mpgpa,0,Sav1)
-            Voigt = Sav1*Xol(rocktype(m))
-         END IF
-
-      ELSE
-
-         DO nu = 1 , size
-            IF(fractvoigt > 0d0) CALL Caverage(odf(m,nu)*Xol(rocktype(m)),acs(nu,:,:,m),C0,Cav)
-            IF(fractvoigt < 1d0) CALL Caverage(odf(m,nu)*Xol(rocktype(m)),acs(nu,:,:,m),CMP0,CMP)
-         END DO
-
-      END IF
+      IF(texmod == 0) CALL fab_getacs(1,m,acs_ol,f1_ol)
+      CALL Caverage(nboxnum,Xol(rocktype(m)),f1_ol,acs_ol,fractvoigt,C0,CMP0,Cav,CMP)
 
    END IF
 
    !!! Minor phase
    IF(Xol(rocktype(m)) < 1d0) THEN
 
-   !!! converting (6,6) to (3,3,3,3) matrix
+   !!! single crystal stiffness and compliance tensors
    CALL S0_2_C0(2,m,mtk,mpgpa,C0,CMP0)
    
-   !ODFTEX
-   IF(texmod > 0) THEN
+   IF(rocktype(m) == 1) THEN
 
-      IF(rocktype(m) == 1 ) THEN
+      IF(texmod == 0) CALL fab_getacs(2,m,acs_opx,f1_opx)
+      CALL Caverage(nboxnum,1d0-Xol(rocktype(m)),f1_opx,acs_opx,fractvoigt,C0,CMP0,Cav,CMP)
 
-         DO nu = 1 , nboxnum
-            IF(fractvoigt > 0d0) CALL Caverage(f1_opx(nu)*(1.0-Xol(rocktype(m))),acs_opx(nu,:,:),C0,Cav)
-            IF(fractvoigt < 1d0) CALL Caverage(f1_opx(nu)*(1.0-Xol(rocktype(m))),acs_opx(nu,:,:),CMP0,CMP)
-         END DO
+   ELSE
 
-      ELSE
-         !Find isotropic tensor of minor phase and add to total tensor
-         CALL c2sav(C0,Sav1)
-         CALL isotensor(m,mtk,mpgpa,0,Sav1)
+      !Find isotropic tensor of minor phase and add to total tensor
+      Sav1 = C0
+      CALL isotensor(m,mtk,mpgpa,0,Sav1)
+
+      IF(texmod > 0) THEN
          Sav1 = Voigt + Sav1*(1.0-Xol(rocktype(m)))
          RETURN
       END IF
 
-   !D-REX_M
-   ELSE
-
-      IF(rocktype(m) == 1) THEN
-
-         DO nu = 1 , size
-            IF(fractvoigt > 0d0) CALL Caverage(odf_ens(m,nu)*(1.0-Xol(rocktype(m))),acs_ens(nu,:,:,m),C0,Cav)
-            IF(fractvoigt < 1d0) CALL Caverage(odf_ens(m,nu)*(1.0-Xol(rocktype(m))),acs_ens(nu,:,:,m),CMP0,CMP)
-         END DO
-
-      ELSE
-
-         !Find isotropic tensor of minor phase and add to total tensor
-         CALL c2sav(C0,Sav1)
-         CALL isotensor(m,mtk,mpgpa,0,Sav1)
-         !For isotropic tensors, stiffness and compliance tensors are the same
-         DO i = 1 , 3 ; DO j = 1 , 3 ; DO k = 1 , 3 ; DO ll = 1 , 3
-            Cav(i,j,k,ll) = Cav(i,j,k,ll) + Sav1(ijkl(i,j),ijkl(k,ll))*(1.0-Xol(rocktype(m)))
-            CMP(i,j,k,ll) = CMP(i,j,k,ll) + Sav1(ijkl(i,j),ijkl(k,ll))*(1.0-Xol(rocktype(m)))
-         END DO ; END DO ; END DO ; END DO
+      Cav = Cav + Sav1*(1.0-Xol(rocktype(m)))
+      !The Reuss average needs the compliance of the isotropic phase, not its stiffness
+      CALL isocompliance(Sav1,CMP6)
+      CMP = CMP + CMP6*(1.0-Xol(rocktype(m)))
       
-      END IF
-
    END IF
 
    END IF
 
    !Reset fabric if bulk moduli are NaN
-   IF(isnan(Cav(1,1,1,1)) .OR. (Cav(1,1,1,1)>400d0 .AND. rocktype(m)==1)) THEN
-      IF(isnan(Cav(1,1,1,1))) print *,"Cav Nan at"
-      IF(Cav(1,1,1,1)>400d0 .AND. rocktype(m)==1) print *,"Cav too large at"
+   IF(notfinite(Cav(1,1)) .OR. (Cav(1,1)>400d0 .AND. rocktype(m)==1)) THEN
+
+      IF(notfinite(Cav(1,1))) THEN ; print *,"Cav Nan at"
+      ELSE ; print *,"Cav too large at" ; END IF
+
+      write(*,'(2i10,8f17.6)') m,rocktype(m),mx1(m),mx2(m),mx3(m),mtk,mpgpa,sum(f1_ol),sum(f1_opx),Cav(1,1)
 
       IF(texmod == 0 ) THEN
-         write(*,'(2i,8f17.6)') m,rocktype(m),mx1(m),mx2(m),mx3(m),mtk,mpgpa,odf(m,1),acs(1,1,1,m),acs_ens(1,1,1,m),Cav(1,1,1,1)
-         acs(:,:,:,m) = acs0
-         acs_ens(:,:,:,m) = acs0
-         odf(m,:) = volfract           
-         odf_ens(m,:) = odf(m,:)
+         CALL fab_reset(m)
       ELSE
-         !IF(rocktype(m)==1) THEN
-         write(*,'(2i,8f17.6)') m,rocktype(m),mx1(m),mx2(m),mx3(m),mtk,mpgpa,sum(f1_ol),sum(f1_opx),Cav(1,1,1,1)
          !  Normalize integral of ODF to unity
-         CALL INTEGRAL_DRX(fm(m,:,:,:),fm_nodrx(m,:,:,:),fintegral)
+         CALL INTEGRAL_DRX(DBLE(fm(:,:,:,m)),DBLE(fm_nodrx(:,:,:,m)),fintegral)
          write(6,*) 'fintegral =', fintegral, m
-         pham(m,:,:,:) = pha0
-         tham(m,:,:,:) = tha0
-         psam(m,:,:,:) = psa0
-           fm(m,:,:,:) = f0   
-     fm_nodrx(m,:,:,:) = f0
-
-         !END IF
+         pham(:,:,:,m) = REAL(pha0,wk)
+         tham(:,:,:,m) = REAL(tha0,wk)
+         psam(:,:,:,m) = REAL(psa0,wk)
+         fm(:,:,:,m) = REAL(f0,wk)
+         fm_nodrx(:,:,:,m) = REAL(f0,wk)
       END IF
 
       goto 10
 
    END IF
 
-
    !!! Average stiffness matrix
-   CALL c2sav(Cav,Voigt)
+   Voigt = Cav
 
    !!! Inverse of CMP
    IF(fractvoigt < 1d0) THEN
    
-      DO i = 1 , 6 ; DO j = 1 , 6
-         CMP6(i,j) = CMP(l1(i),l2(i),l1(j),l2(j))*mandel_scale(i,j)
-      END DO ; END DO
+      CMP6 = CMP*mandel_scale
 
       CALL inverse(CMP6,Reuss,6)
 
       DO i = 1 , 6 ; DO j = 1 , 6
-         Reuss(i,j) = Reuss(i,j)/mandel_scale(i,j)
-      END DO ; END DO
-
-      DO i = 1 , 6 ; DO j = 1 , 6
-         Sav1(i,j) = fractvoigt*Voigt(i,j) + (1d0-fractvoigt)*Reuss(i,j)
+         Sav1(i,j) = fractvoigt*Voigt(i,j) + (1d0-fractvoigt)*Reuss(i,j)/mandel_scale(i,j)
       END DO ; END DO
 
    ELSE
@@ -232,43 +174,116 @@
    !!! Correct isotropic component of aggregate elastic tensor with that from thermodynamic database
    IF(ptmod > 0) CALL isocorrection(m,mtk,mpgpa,Sav1)
 
-   !write(*,*) m,mtk,mpgpa
-   !write(*,'(6f8.2)') Sav1 
-
    RETURN
+
+   CONTAINS
+
+      !!! Compliance (tensor components) of a stiffness tensor
+      SUBROUTINE isocompliance(C,S)
+      DOUBLE PRECISION, intent(in) :: C(6,6)
+      DOUBLE PRECISION, intent(out) :: S(6,6)
+      DOUBLE PRECISION :: a(6,6)
+      a = C*mandel_scale
+      CALL inverse(a,S,6)
+      S = S/mandel_scale
+      END SUBROUTINE isocompliance
 
    END SUBROUTINE tensorscalc
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Add to Cav (stiffness) and CMP (compliance) the average over n crystals!!!
+!!! of the single crystal tensors C0 and CMP0 rotated in the external frame!!!
+!!!                                                                        !!!
+!!! With k(a,I) = products of direction cosines, the rotated tensor is     !!!
+!!! C(I,J) = SUM_ab k(a,I)*C0(a,b)*k(b,J), the same as the 8 nested loops  !!!
+!!! over Cijkl. Null C0(a,b) are skipped, so that any crystal symmetry can !!!
+!!! be used, and k is common to stiffness and compliance.                  !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE Caverage(w,acss,C0,Cav)
-
-   USE comvar
+   SUBROUTINE Caverage(n,w,f,acss,fvoigt,C0,CMP0,Cav,CMP)
 
    IMPLICIT NONE
 
-   INTEGER :: i,j,k,ll,p,q,r,ss,phase,m,nu
-   DOUBLE PRECISION :: w
-   DOUBLE PRECISION, DIMENSION (3,3) :: acss
-   DOUBLE PRECISION, DIMENSION (3,3,3,3) :: C0,Cav,Cav2
+   INTEGER, intent(in) :: n
+   DOUBLE PRECISION, intent(in) :: w,f(n),acss(n,3,3),fvoigt,C0(6,6),CMP0(6,6)
+   DOUBLE PRECISION, intent(inout) :: Cav(6,6),CMP(6,6)
 
-   !!! Cav2 : oriented with the external axis
+   INTEGER, PARAMETER :: nb = 128
+   INTEGER, PARAMETER :: i1(6) = (/ 1,2,3,2,3,1 /), i2(6) = (/ 1,2,3,3,1,2 /)
+   DOUBLE PRECISION :: k(nb,6,6)
+   INTEGER :: i0,nn,i,a,j,p,q,r,s
+
    !!! acs(k,j) = cosine of the angle between the kth crystallographic axes and
    !the jth external axes 
-   Cav2 = 0d0
+   DO i0 = 0, n-1, nb
 
-   DO i = 1 , 3 ; DO j = 1 , 3 ; DO k = 1 , 3 ; DO ll = 1 , 3
-      DO p = 1 , 3 ; DO q = 1 , 3 ; DO r = 1 , 3 ; DO ss = 1 , 3
-         Cav2(i,j,k,ll) = Cav2(i,j,k,ll) + &
-         acss(p,i)*acss(q,j)*acss(r,k)*acss(ss,ll)*C0(p,q,r,ss)
-      END DO ; END DO ; END DO ; END DO
-      Cav(i,j,k,ll) = Cav(i,j,k,ll) + Cav2(i,j,k,ll)*w
-   END DO ; END DO ; END DO ; END DO
+      nn = MIN(nb,n-i0)
+
+      DO j = 1, 6
+         r = i1(j) ; s = i2(j)
+         DO a = 1, 6
+            p = i1(a) ; q = i2(a)
+            IF(a < 4) THEN
+!$omp simd
+               DO i = 1, nn
+                  k(i,a,j) = acss(i0+i,p,r)*acss(i0+i,p,s)
+               END DO
+            ELSE
+!$omp simd
+               DO i = 1, nn
+                  k(i,a,j) = acss(i0+i,p,r)*acss(i0+i,q,s) + acss(i0+i,q,r)*acss(i0+i,p,s)
+               END DO
+            END IF
+         END DO
+      END DO
+
+      IF(fvoigt > 0d0) CALL addrot(C0,Cav)
+      IF(fvoigt < 1d0) CALL addrot(CMP0,CMP)
+
+   END DO
+
+   CONTAINS
+
+      SUBROUTINE addrot(C,D)
+
+      DOUBLE PRECISION, intent(in) :: C(6,6)
+      DOUBLE PRECISION, intent(inout) :: D(6,6)
+      DOUBLE PRECISION :: u(nb),cc,x
+      INTEGER :: ii,ia,ib,jj
+
+      DO jj = 1, 6
+         DO ia = 1, 6
+            u(1:nn) = 0d0
+            DO ib = 1, 6
+               IF(C(ia,ib) == 0d0) CYCLE
+               cc = w*C(ia,ib)
+!$omp simd
+               DO ii = 1, nn
+                  u(ii) = u(ii) + cc*k(ii,ib,jj)
+               END DO
+            END DO
+!$omp simd
+            DO ii = 1, nn
+               u(ii) = u(ii)*f(i0+ii)
+            END DO
+            DO ib = 1, jj
+               x = 0d0
+!$omp simd reduction(+:x)
+               DO ii = 1, nn
+                  x = x + k(ii,ia,ib)*u(ii)
+               END DO
+               D(ib,jj) = D(ib,jj) + x
+               IF(ib /= jj) D(jj,ib) = D(jj,ib) + x
+            END DO
+         END DO
+      END DO
+
+      END SUBROUTINE addrot
 
    END SUBROUTINE Caverage
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Single crystal stiffness (C0) and compliance (CMP0) at the P-T of m    !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    SUBROUTINE S0_2_C0(phase,m,mtk,mpgpa,C0,CMP0)
@@ -277,10 +292,9 @@
 
    IMPLICIT NONE
 
-   INTEGER :: phase,mtype,i,j,k,ll,m
+   INTEGER :: phase,mtype,i,j,m
    DOUBLE PRECISION :: mpgpa,mtk,DP,DTk
-   DOUBLE PRECISION, DIMENSION (6,6) :: S0dummy,S0pt,dSdt,dSdp,CMP,CMPpt
-   DOUBLE PRECISION, DIMENSION (3,3,3,3) :: C0,CMP0
+   DOUBLE PRECISION, DIMENSION (6,6) :: S0dummy,S0pt,dSdt,dSdp,CMP,CMPpt,C0,CMP0
 
    S0pt = 0d0 ; dSdt = 0d0 ; dSdp = 0d0 ; CMP = 0d0 ; CMPpt = 0d0 ; C0 = 0d0 ; CMP0 = 0d0
  
@@ -289,7 +303,7 @@
 !!! Room P-T 
    IF(ptmod == 0 .OR. mtype == 8 .OR. mtype >= 17) THEN
 
-      CALL sav2c(S0(mtype,:,:),C0)
+      C0 = S0(mtype,:,:)
   
       IF(fractvoigt < 1d0) THEN
          S0dummy=S0(mtype,:,:)
@@ -303,9 +317,7 @@
             CMP(i,j) = CMP(i,j)/mandel_scale(i,j)
          END DO ; END DO
 
-         DO i = 1 , 3 ; DO j = 1 , 3 ; DO k = 1 , 3 ; DO ll = 1 , 3
-            CMP0(i,j,k,ll) = CMP(ijkl(i,j),ijkl(k,ll))
-         END DO ; END DO ; END DO ; END DO
+         CMP0 = CMP
  
       END IF
  
@@ -349,7 +361,7 @@
                dSdp(i,j)*DP + 0.5*dS0dp2(mtype,i,j)*(DP**2) + dS0dpt(mtype,i,j)*DP*DTk
       END DO ; END DO
 
-      CALL sav2c(S0pt,C0)
+      C0 = S0pt
    
       IF(fractvoigt < 1d0) THEN
          DO i = 1, 6 ; DO j = 1 , 6
@@ -362,9 +374,7 @@
             CMPpt(i,j) = CMPpt(i,j)/mandel_scale(i,j)
          END DO ; END DO
 
-         DO i = 1 , 3 ; DO j = 1 , 3 ; DO k = 1 , 3 ; DO ll = 1 , 3
-            CMP0(i,j,k,ll) = CMPpt(ijkl(i,j),ijkl(k,ll))
-         END DO ; END DO ; END DO ; END DO
+         CMP0 = CMPpt
  
       END IF
 
@@ -568,40 +578,3 @@
 
    END SUBROUTINE isotropicmoduli 
 
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE sav2c(Sav1,C0)
-
-   USE comvar
-   
-   IMPLICIT NONE
-  
-   INTEGER :: i,j,k,ll
-   DOUBLE PRECISION, DIMENSION(6,6) :: Sav1
-   DOUBLE PRECISION, DIMENSION(3,3,3,3) :: C0
-  
-   DO i = 1 , 3 ; DO j = 1 , 3 ; DO k = 1 , 3 ; DO ll = 1 , 3
-      C0(i,j,k,ll) = Sav1(ijkl(i,j),ijkl(k,ll))
-   END DO ; END DO ; END DO ; END DO
-
-   END SUBROUTINE sav2c
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE c2sav(C0,Sav1)
-
-   USE comvar
-   
-   IMPLICIT NONE
-  
-   INTEGER :: i,j
-   DOUBLE PRECISION, DIMENSION(6,6) :: Sav1
-   DOUBLE PRECISION, DIMENSION(3,3,3,3) :: C0
-  
-   DO i = 1 , 6 ; DO j = 1 , 6
-      Sav1(i,j) = C0(l1(i),l2(i),l1(j),l2(j))
-   END DO ; END DO
-
-   END SUBROUTINE c2sav

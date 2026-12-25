@@ -218,6 +218,10 @@
    !Return after loading initial P-T fields only to setup initial rocktype
    IF(loadmode == 1) RETURN
 
+   !Cartesian velocity, needed only for the velocity gradient tensor
+   IF(ALLOCATED(Ux)) DEALLOCATE(Ux)
+   ALLOCATE(Ux(yinyang,3,nx1,nx2,nx3))
+
 !!! Set Ux = Ui for cartesian model grids
    IF(cartspher == 1) THEN
 
@@ -880,6 +884,8 @@
    END IF
 !!! END 3D model
 
+   DEALLOCATE(Ux)
+
 !!! Compute true timestep and number of cycles for the current velocity field
 
    IF(Tinit <  Tend) ttime = dt0     
@@ -1064,6 +1070,7 @@
    integer                                       :: m,j,m1
    double precision, dimension(:),   allocatable :: mtk,mpgpa
    double precision, dimension(:,:), allocatable :: Xsave
+   double precision                              :: Sav1(6,6)
    integer                                       :: dum_int(3)
    double precision                              :: dum_db(3)
    integer                        :: rankMPI,sizeMPI,errMPI
@@ -1101,17 +1108,18 @@
 
    IF(fsemod == 0) THEN
 
-      ALLOCATE(Sav(6,6,marknum))
+      ALLOCATE(Xsave(21,marknum))
       ALLOCATE(mtk(marknum),mpgpa(marknum))
       mtk = 300.0d0 ; mpgpa = 1.0d5
 
       !$omp parallel do & 
-      !$omp schedule(dynamic) &
-      !$omp shared(mx1,mx2,mx3,mYY,rocktype,Xol,odf,odf_ens,acs,acs_ens,acs0,Fij,Tk,Pa,Fd,td_rho,rho) &
-      !$omp shared(mtk,mpgpa,mdb,Sav,S0,dS0dp,dS0dp2,dS0dt,dS0dpt,dS0dp5,dS0dt5,ijkl,mandel_scale,l1,l2) &
-      !$omp private(m) &    
-      !$omp firstprivate(marknum,ptmod,uppermantlemod,texmod,nboxnum,size3)
+      !$omp schedule(dynamic,16) &
+      !$omp shared(mtk,mpgpa,Xsave,rocktype) &
+      !$omp private(m,Sav1) &    
+      !$omp firstprivate(marknum,ptmod)
       DO m = 1 , marknum
+
+         Sav1 = 0d0
 
          IF(rocktype(m) > 0 .AND. rocktype(m) < 10) then
 
@@ -1119,57 +1127,15 @@
             IF(ptmod > 0) CALL rhopt(m,mtk(m),mpgpa(m))
 
             ! Cijkl tensor (using Voigt-Reuss average)
-            CALL tensorscalc(m,mtk(m),mpgpa(m),Sav(:,:,m))
-
-         ELSE
-
-            do j = 1,6
-               Sav(1,j,m) = 0.d0
-               Sav(2,j,m) = 0.d0
-               Sav(3,j,m) = 0.d0
-               Sav(4,j,m) = 0.d0
-               Sav(5,j,m) = 0.d0
-               Sav(6,j,m) = 0.d0
-            end do
+            CALL tensorscalc(m,mtk(m),mpgpa(m),Sav1)
 
          END IF
 
-      END DO
-      !$omp end parallel do
-
-      ! Lagrangian particles (crystal aggregates)
-
-      ALLOCATE(Xsave(21,marknum))
-      Xsave  = 0d0
-
-      !$omp parallel do & 
-      !$omp schedule(dynamic) &
-      !$omp shared(Sav,Xsave) &
-      !$omp private(m) &    
-      !$omp firstprivate(marknum)
-      DO m = 1, marknum
          ! Save elastic tensor: only 21 elastic moduli
-         Xsave(1,m)  = Sav(1,1,m)
-         Xsave(2,m)  = Sav(2,2,m)
-         Xsave(3,m)  = Sav(3,3,m)
-         Xsave(4,m)  = Sav(2,3,m)
-         Xsave(5,m)  = Sav(1,3,m)
-         Xsave(6,m)  = Sav(1,2,m)
-         Xsave(7,m)  = Sav(4,4,m)
-         Xsave(8,m)  = Sav(5,5,m)
-         Xsave(9,m)  = Sav(6,6,m)
-         Xsave(10,m) = Sav(1,4,m)
-         Xsave(11,m) = Sav(2,5,m)
-         Xsave(12,m) = Sav(3,6,m)
-         Xsave(13,m) = Sav(3,4,m)
-         Xsave(14,m) = Sav(1,5,m)
-         Xsave(15,m) = Sav(2,6,m)
-         Xsave(16,m) = Sav(2,4,m)
-         Xsave(17,m) = Sav(3,5,m)
-         Xsave(18,m) = Sav(1,6,m)
-         Xsave(19,m) = Sav(5,6,m)
-         Xsave(20,m) = Sav(4,6,m)
-         Xsave(21,m) = Sav(4,5,m)
+         Xsave(:,m) = (/ Sav1(1,1),Sav1(2,2),Sav1(3,3),Sav1(2,3),Sav1(1,3),Sav1(1,2),Sav1(4,4), &
+                         Sav1(5,5),Sav1(6,6),Sav1(1,4),Sav1(2,5),Sav1(3,6),Sav1(3,4),Sav1(1,5), &
+                         Sav1(2,6),Sav1(2,4),Sav1(3,5),Sav1(1,6),Sav1(5,6),Sav1(4,6),Sav1(4,5) /)
+
       END DO
       !$omp end parallel do
 
@@ -1614,7 +1580,7 @@
       deallocate(scrR2)
 
       DEALLOCATE(mtk,mpgpa)
-      DEALLOCATE(Sav,Xsave)
+      DEALLOCATE(Xsave)
 
    end if
 
@@ -1650,254 +1616,6 @@
 
 !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
         
-   SUBROUTINE stifftenzsave(t,output_dir,ncyc2)
-
-   USE comvar
-   USE omp_lib
-   USE hdf5    
-
-   IMPLICIT NONE
-
-   INTEGER :: j,m,m1,t,nx(3),ncyc2,dum_int(3)
-   DOUBLE PRECISION :: wtime,dum_db(5)
-   DOUBLE PRECISION ,DIMENSION(:), ALLOCATABLE :: mtk,mpgpa
-   DOUBLE PRECISION ,DIMENSION(:,:), ALLOCATABLE :: Xsave
-   CHARACTER (500) :: filename
-   CHARACTER (len=*) :: output_dir
-   CHARACTER (len(trim(output_dir))) :: str1
-   CHARACTER (5) :: dt_str5
-   INTEGER(HID_T)  :: file_id, group_id ! Handles
-   INTEGER     ::   error  ! Error flag
-
-   ! to avoid warning (rank mismatch) during compilation
-   INTEGER, DIMENSION(1:1) :: dims1D
-
-   str1=trim(output_dir)
-
-   write(dt_str5,'(i5.5)') t  
-   filename=str1//'Cijkl'//dt_str5//'.h5'
-
-!!! Calculate Anisotropy 
-   
-   write(*,*)
-   write(*,"(a)") '+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+'
-   write(*,"(a)") '+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+'
-   write(*,*)
-   write(*,'(a,i0,a)') ' CALCULATE ELASTIC TENSOR AND SAVE OUTPUT AFTER ',ncyc2,' CYCLES'
-   
-   wtime = OMP_GET_WTIME()
-
-   IF(fsemod == 0 .OR. texmod > 0) THEN
-
-      ALLOCATE(Sav(6,6,marknum))
-      IF(ptmod > 0) THEN
-         ALLOCATE(mtk(marknum),mpgpa(marknum))
-         mtk = 0d0 ; mpgpa = 0d0
-      END IF
-
-      !$omp parallel do & 
-      !$omp schedule(dynamic) &
-      !$omp shared(mx1,mx2,mx3,mYY,rocktype,Xol,odf,odf_ens,acs,acs_ens,acs0,Fij,Tk,Pa,Fd,td_rho,rho) &
-      !$omp shared(mtk,mpgpa,mdb,Sav,S0,dS0dp,dS0dp2,dS0dt,dS0dpt,dS0dp5,dS0dt5,ijkl,mandel_scale,l1,l2) &
-      !$omp private(m) &    
-      !$omp firstprivate(marknum,ptmod,uppermantlemod,texmod,nboxnum,size3)
-      DO m = 1 , marknum
- 
-         IF(rocktype(m) > 0 .AND. rocktype(m) < 10) then
-
-            !!! P-T conditions and rho
-            IF(ptmod > 0) CALL rhopt(m,mtk(m),mpgpa(m))
-
-            !!! Cijkl tensor (using Voigt-Reuss average)
-            CALL tensorscalc(m,mtk(m),mpgpa(m),Sav(:,:,m))
-
-         ELSE
-
-            do j = 1,6
-               Sav(1,j,m) = 0.d0
-               Sav(2,j,m) = 0.d0
-               Sav(3,j,m) = 0.d0
-               Sav(4,j,m) = 0.d0
-               Sav(5,j,m) = 0.d0
-               Sav(6,j,m) = 0.d0
-            end do
-
-         END IF
-
-      END DO
-      !$omp end parallel do
-
-       ALLOCATE(Xsave(21,marknum))
-       Xsave  = 0d0
-
-       DO m = 1, marknum
-          !Save elastic tensor: only 21 elastic moduli
-          Xsave(1,m)  = Sav(1,1,m)
-          Xsave(2,m)  = Sav(2,2,m)
-          Xsave(3,m)  = Sav(3,3,m)
-          Xsave(4,m)  = Sav(2,3,m)
-          Xsave(5,m)  = Sav(1,3,m)
-          Xsave(6,m)  = Sav(1,2,m)
-          Xsave(7,m)  = Sav(4,4,m)
-          Xsave(8,m)  = Sav(5,5,m)
-          Xsave(9,m)  = Sav(6,6,m)
-          Xsave(10,m) = Sav(1,4,m)
-          Xsave(11,m) = Sav(2,5,m)
-          Xsave(12,m) = Sav(3,6,m)
-          Xsave(13,m) = Sav(3,4,m)
-          Xsave(14,m) = Sav(1,5,m)
-          Xsave(15,m) = Sav(2,6,m)
-          Xsave(16,m) = Sav(2,4,m)
-          Xsave(17,m) = Sav(3,5,m)
-          Xsave(18,m) = Sav(1,6,m)
-          Xsave(19,m) = Sav(5,6,m)
-          Xsave(20,m) = Sav(4,6,m)
-          Xsave(21,m) = Sav(4,5,m)
-       END DO
-
-    END IF
-
-    !!! Write infos in hdf5 format
-    write(*,*)
-    write(*,"(a)",ADVANCE='no') ' SAVE DATA TO ',trim(filename)
-    write(*,*)
-
-    !Initialize FORTRAN interface.
-
-    CALL H5open_f (error)
-
-    ! Create a new file using default properties.
-
-    CALL H5Fcreate_f(filename, H5F_ACC_TRUNC_F, file_id, error)
-
-    !Run input parameters
-    dum_int(1)=dimensions
-    dum_int(2)=cartspher
-    dum_int(3)=basicstag
-    dims1D = 3
-    CALL loadsave_integer(1,1,file_id,dims1D,H5T_NATIVE_INTEGER,dum_int,'CoordinateSystem',1)
-    dum_int(1)=x1periodic
-    dum_int(2)=x2periodic
-    dum_int(3)=x3periodic
-    CALL loadsave_integer(1,1,file_id,dims1D,H5T_NATIVE_INTEGER,dum_int,'Periodic',1)
-    dum_db(1)=dt
-    dum_db(2)=timesum
-    dims1D = 2
-    CALL loadsave_double(1,1,file_id,dims1D,H5T_NATIVE_DOUBLE,dum_db,'Time',1)
-
-    !Eulerian Nodes
-    CALL H5Gcreate_f(file_id, "/Nodes", group_id, error)
-    !Create Attribute
-    dum_int(1)=nx1
-    dum_int(2)=nx2
-    dum_int(3)=nx3
-    dims1D = 3
-    CALL loadsave_integer(1,1,group_id,dims1D,H5T_NATIVE_INTEGER,dum_int,'nxyz',1)
-    dims1D = nx1
-    CALL loadsave_double(0,1,group_id,dims1D,H5T_NATIVE_DOUBLE,X1,'gx',1)
-    dims1D = nx2
-    CALL loadsave_double(0,1,group_id,dims1D,H5T_NATIVE_DOUBLE,X2,'gy',1)
-    dims1D = nx3
-    CALL loadsave_double(0,1,group_id,dims1D,H5T_NATIVE_DOUBLE,X3,'gz',1)
-
-    CALL H5Gclose_f(group_id, error)
-
-    !Lagrangian particles (crystal aggregates)
-
-    !Replace deleted markers (i.e., with rocktype > 100)
-    m1 = 0
-    DO m = 1, marknum 
-       IF(rocktype(m) < 100) THEN
-          m1 = m1 + 1
-          rocktype(m1) = rocktype(m)
-          mx1(m1) = mx1(m)
-          mx2(m1) = mx2(m)
-          mx3(m1) = mx3(m)
-          mYY(m1) = mYY(m)
-          Fij(:,:,m1) = Fij(:,:,m)
-          IF(fsemod == 0) THEN
-             rho(m1) = rho(m)
-             IF(ptmod > 0 ) THEN
-                mtk(m1) = mtk(m)
-                mpgpa(m1) = mpgpa(m)
-             END IF
-             Xsave(:,m1) = Xsave(:,m)
-          END IF
-       END IF
-    END DO
-
-    marknum = m1
-
-    write(*,*)
-    write(*,'(a,i0)') ' NUMBER OF AGGREGATES SAVED: ',marknum
-
-    CALL H5Gcreate_f(file_id, "/Particles", group_id, error)
-    dum_int(1)=marknum
-    dims1D = 1
-    CALL loadsave_integer(1,1,group_id,dims1D,H5T_NATIVE_INTEGER,dum_int(1:1),'marknum',1)
-    dum_db(1)=mx1stp
-    dum_db(2)=mx2stp
-    dum_db(3)=mx3stp
-    dims1D = 3
-    CALL loadsave_double(0,1,group_id,dims1D,H5T_NATIVE_DOUBLE,dum_db(1:3),'mxstp',1)
-    dum_db(1)=mx1min
-    dum_db(2)=mx2min
-    dum_db(3)=mx3min
-    CALL loadsave_double(0,1,group_id,dims1D,H5T_NATIVE_DOUBLE,dum_db(1:3),'mxmin',1)
-    dum_db(1)=mx1max
-    dum_db(2)=mx2max
-    dum_db(3)=mx3max
-    CALL loadsave_double(0,1,group_id,dims1D,H5T_NATIVE_DOUBLE,dum_db(1:3),'mxmax',1)
-
-    !Rocktype
-    dims1D = marknum 
-    CALL loadsave_integer(0,1,group_id,dims1D,H5T_NATIVE_INTEGER,rocktype(1:marknum),'rocktype',1)
-    IF(yinyang == 2) CALL loadsave_integer(0,1,group_id,dims1D,H5T_NATIVE_INTEGER,mYY(1:marknum),'mYY',1)
-    CALL loadsave_double(0,1,group_id,dims1D,H5T_NATIVE_DOUBLE,mx1(1:marknum),'mx1',1)
-    CALL loadsave_double(0,1,group_id,dims1D,H5T_NATIVE_DOUBLE,mx2(1:marknum),'mx2',1)
-    CALL loadsave_double(0,1,group_id,dims1D,H5T_NATIVE_DOUBLE,mx3(1:marknum),'mx3',1)
-
-    !FSE
-    nx(1)=3
-    nx(2)=3
-    nx(3)=marknum
-    CALL loadsave_double(0,3,group_id,nx,H5T_NATIVE_DOUBLE,Fij(:,:,1:marknum),'fse',1)
-
-    IF(fsemod == 0 .OR. texmod > 0) THEN
-
-    !Rho (kg/m^3)
-    CALL loadsave_double(0,1,group_id,dims1D,H5T_NATIVE_DOUBLE,rho(1:marknum),'rho',1)
-    !T(K)
-    IF(ptmod > 0) CALL loadsave_double(0,1,group_id,dims1D,H5T_NATIVE_DOUBLE,mtk(1:marknum),'mtk',1)
-    !P(GPa)
-    IF(ptmod > 0) CALL loadsave_double(0,1,group_id,dims1D,H5T_NATIVE_DOUBLE,mpgpa(1:marknum),'mpgpa',1)
-    !Sav(GPa)
-    nx(1)=21
-    nx(2)=marknum
-    CALL loadsave_double(0,2,group_id,nx(1:2),H5T_NATIVE_DOUBLE,Xsave(:,1:marknum),'Sav',1)
-
-    DEALLOCATE(Sav,Xsave)
-    IF(ptmod > 0) DEALLOCATE(mtk,mpgpa)
-
-    END IF
-
-    CALL H5Gclose_f(group_id, error)
-    !Terminate access to the file.
-
-    CALL H5Fclose_f(file_id, error)
-
-    CALL H5close_f(error)
-    !Close FORTRAN interface.
-
-   write(*,*)
-   write(*,'(a,1f6.2,a)') ' CALCULATE ELASTIC TENSOR AND SAVE OUTPUT OK! (',OMP_GET_WTIME() - wtime,' sec)'
-   write(*,*)
-   write(*,"(a)") '+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+'
-   write(*,"(a)") '+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+'
-   write(*,*)
-
-   END SUBROUTINE stifftenzsave
-
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! Load/Save dataset, format double precision                             !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!

@@ -132,7 +132,7 @@ title('Pressure')
 
 
 %Save hdf5 file
-fname='vtp0001.h5';
+fname='vtp00001.h5';
 dt=1e+5*365.25*86400;
 t=[dt 0];
 hdf5write(fname,'/Nodes/V1',vphi);

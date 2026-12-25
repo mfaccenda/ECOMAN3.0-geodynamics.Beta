@@ -44,6 +44,8 @@
 
    MODULE comvar
 
+   USE fabric_kind, ONLY : wk
+
    INTEGER :: rocktype(1)
    DOUBLE PRECISION :: pressure,tkelv,rho(1),fractvoigt,pi,deg2rad
    DOUBLE PRECISION :: dt,timesum,max_strain,strain_max
@@ -86,14 +88,10 @@
    INTEGER, DIMENSION(3,3) :: ijkl ! tensor of indices to form Cijkl from Sij
    INTEGER, DIMENSION(6) :: l1,l2 ! tensot of indices to form Sij from Cijkl
 
-   DOUBLE PRECISION, DIMENSION(:,:), ALLOCATABLE :: odf
-   ! volume fraction of the olivine grains
-   DOUBLE PRECISION, DIMENSION(:,:), ALLOCATABLE :: odf_ens
-   ! volume fraction of the enstatite grains
+   ! volume fractions and orientations of the crystals are in module fabstore (fabric.f90)
 
-   DOUBLE PRECISION, DIMENSION(:,:,:,:), ALLOCATABLE :: acs,acs_ens
    DOUBLE PRECISION, DIMENSION(:,:,:),   ALLOCATABLE :: acs0
-   DOUBLE PRECISION, DIMENSION(:,:,:,:), ALLOCATABLE :: pham,tham,psam,fm,fm_nodrx
+   REAL(wk), DIMENSION(:,:,:,:), ALLOCATABLE :: pham,tham,psam,fm,fm_nodrx ! (nbox,nbox,nbox,marknum)
    DOUBLE PRECISION, DIMENSION(:,:,:), ALLOCATABLE :: pha0,tha0,psa0,f0
    !! matrix of direction cosine
 

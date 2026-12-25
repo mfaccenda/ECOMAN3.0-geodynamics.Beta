@@ -1,16 +1,21 @@
 #!/bin/bash
 
-rm *.mod
-rm -r objects/
+rm -f *.mod
+rm -rf objects/
 
-# h5pfc -O3 -xcore-avx512  -qopt-report -qopenmp -o drex_m     \
-# h5pfc -O3 -xcore-avx512 -qopt-zmm-usage=high -vec-threshold0 -qopt-report -qopenmp -o drex_m     \
-#h5pfc -O3 -qopt-zmm-usage=high -vec-threshold0 -qopt-report -qopenmp -o drex_m     \
-#h5pfc -O3 -xcore-avx512 -vec-threshold0 -qopenmp -o drex_m     \
-#h5pfc -O3 -mcmodel=medium -qopenmp -o drex_m     \
-#mpifort -lhdf5_fortran -lhdf5 -fopenmp -o drex_m     \
-#h5pfc -qopenmp -o drex_m     \
-h5pfc -O3 -xcore-avx512 -vec-threshold0 -qopenmp -o drex_m     \
+# Intel compiler. -xcore-avx512 -qopt-zmm-usage=high: CPUs with AVX-512 (use -xHost on other CPUs)
+FFLAGS="-O3 -xcore-avx512 -qopt-zmm-usage=high -qopenmp"
+# GNU compiler:
+#FFLAGS="-O3 -march=native -mprefer-vector-width=512 -ffast-math -fopenmp -ffree-line-length-none -fallow-argument-mismatch -fdec-format-defaults"
+
+# Precision and storage of the fabrics:
+#    fabric_kind_sp.f90: single precision, 12 bytes per crystal (default)
+#    fabric_kind_dp.f90: double precision, 40 bytes per crystal
+FKIND=fabric_kind_sp.f90
+
+h5pfc $FFLAGS -o drex_m     \
+    $FKIND               \
+    fabric.f90           \
     precision.f90        \
     DistComm.f90         \
     DistGrid.F90         \
@@ -38,4 +43,3 @@ if [ ! -s objects/ ];then \
 fi;
     
 mv *.o objects/
-

@@ -88,6 +88,9 @@
 !!! First advect backward and save position and rocktype
    CALL backwardadvectionmain(input_dir)
 
+!!! Memory needed by the fabrics, now that the path of each aggregate is known
+   CALL fabric_memory
+
 !!! Set fossil fabric after backward advection
    IF(fossilfabric == 1) CALL set_fossil_fabric
 
@@ -203,19 +206,8 @@
 !!! Output: compute elastic tensor and save infos into hdf5 format
    IF( (Tinit == Tend .AND. ncyc2 == OutputStep) .OR. (Tinit .NE. Tend .AND. (nfile == OutputStep .OR. t == Tend)) .OR. timesum == timemax) THEN
 
-!!! Enforce initial position for the last LPO calcualtion cycle: ncyctot = (ncycmax-1) 
-      IF(0==1 .AND. ncyc == ncycmax-1) THEN
-
-         if ( rankMPI .eq. 1 ) print *,'ncyc = ',ncyc
-         if ( rankMPI .eq. 1 ) print *,'ncycmax = ',ncycmax
-
-         mx1(:) = dble(mx123(:,ncycmax,1))
-         mx2(:) = dble(mx123(:,ncycmax,2))
-         mx3(:) = dble(mx123(:,ncycmax,3))
-         rocktype(:) = INT(mrtYY(:,ncycmax,1))
-         mYY(:) = INT(mrtYY(:,ncycmax,2))
-
-      END IF
+!!! Apply the strain increments not yet added to the fabrics
+      CALL strain_flush_all
 
 !!! Set fossil fabric after forward advection
       IF(((Tinit .NE. Tend .AND. t == Tend) .OR. timesum == timemax) .AND. fossilfabric == 2) CALL set_fossil_fabric
@@ -279,6 +271,7 @@
    SUBROUTINE resetfabric(m)
 
    USE comvar
+   USE fabstore
    USE omp_lib
 
    IMPLICIT NONE
@@ -287,10 +280,7 @@
 
    ! Reset aggregate's LPO that experience phase transformation
    IF(texmod == 0) THEN
-      odf(m,:) = 1d0/REAL(size3**3)
-      odf_ens(m,:) = odf(m,:)
-      acs(:,:,:,m) = acs0
-      acs_ens(:,:,:,m) = acs0
+      IF(fsemod == 0) CALL fab_reset(m)
       !!! Uncomment next line to reset also FSE
       !Fij(:,:,m) = 0d0 ; Fij(1,1,m) = 1d0 ; Fij(2,2,m) = 1d0 ; Fij(3,3,m) = 1d0
    ELSE
@@ -462,8 +452,8 @@
 
 !!! Advection of tracers
    !$omp parallel do &
-   !$omp schedule(dynamic) &
-   !$omp shared(mx1,mx2,mx123,mrtYY,mYY,X1,X2,Ui,Tk,Pa,Fij,odf,odf_ens,acs0,acs,acs_ens,rocktype,rho,td_rho,max_strain) &
+   !$omp schedule(dynamic,16) &
+   !$omp shared(mx1,mx2,mx123,mrtYY,mYY,X1,X2,Ui,Tk,Pa,Fij,rocktype,rho,td_rho,max_strain) &
    !$omp private(m) &
    !$omp firstprivate(marknum,dt,size,size3,fabrictransformmod,ptmod,cartspher,Xol,minx2,maxx2,strainmax,ncyc) &
    !$omp firstprivate(nx1,nx2,x1min,x2min,x1max,x2max,x1periodic,x2periodic)
@@ -479,8 +469,7 @@
 
          IF(fabrictransformmod > 0 .AND. rocktype(m)<10) CALL rocktypecheck(m)
  
-         mx123(m,ncyc,1) = REAL(mx1(m),4)
-         mx123(m,ncyc,2) = REAL(mx2(m),4)
+         CALL save_position(m,ncyc)
          mrtYY(m,ncyc,1) = INT(rocktype(m),1)
 
       END IF
@@ -489,8 +478,8 @@
    !$omp end parallel do
 
    !$omp parallel do & 
-   !$omp schedule(dynamic) &
-   !$omp shared(mx1,mx2,mx123,mrtYY,X1,X2,Dij,Fd,Fij,e,l,epsnot,odf,odf_ens,acs0,acs,acs_ens,rocktype,rho,fractdislrock,max_strain) &
+   !$omp schedule(dynamic,16) &
+   !$omp shared(mx1,mx2,mx123,mrtYY,X1,X2,Dij,Fd,Fij,e,l,epsnot,rocktype,rho,fractdislrock,max_strain) &
    !$omp private(tid,m,i1,i2,fractdisl) &    
    !$omp firstprivate(marknum,dt,size,size3,alt,lambda,Xol,Mob,chi,tau,stressexp,strainmax,ncyc) &
    !$omp firstprivate(fsemod,fractdislmod,uppermantlemod,x1min,x2min,x1max,x2max,nx1,nx2)
@@ -506,7 +495,7 @@
 
 !!! Interpolate velocity gradient tensor
 
-         tid =  OMP_GET_THREAD_NUM() + 1
+         tid =  OMP_GET_THREAD_NUM()*tpad + 1
 
          CALL gradientcalc2D(tid,mx1(m),mx2(m),i1,i2)
          IF(epsnot(tid) == 0) THEN
@@ -525,8 +514,10 @@
          max_strain(m) = max_strain(m) - dt*epsnot(tid)*fractdisl
          IF(max_strain(m) >= strainmax) THEN
             rocktype(m) = rocktype(m) + 100
-            mx123(m,1:ncyc,1) = REAL(mx1(m),4)
-            mx123(m,1:ncyc,2) = REAL(mx2(m),4)
+            IF(trajmode == 0) THEN
+               mx123(m,1:ncyc,1) = REAL(mx1(m),4)
+               mx123(m,1:ncyc,2) = REAL(mx2(m),4)
+            END IF
             mrtYY(m,1:ncyc,1) = INT(rocktype(m),1)
          END IF
 
@@ -540,8 +531,8 @@
 
 !!! Advection of tracers
    !$omp parallel do & 
-   !$omp schedule(dynamic) &
-   !$omp shared(mx1,mx2,mx3,mx123,mrtYY,mYY,X1,X2,X3,Ui,Tk,Pa,Fij,odf,odf_ens,acs0,acs,acs_ens,rocktype,rho,td_rho,max_strain) &
+   !$omp schedule(dynamic,16) &
+   !$omp shared(mx1,mx2,mx3,mx123,mrtYY,mYY,X1,X2,X3,Ui,Tk,Pa,Fij,rocktype,rho,td_rho,max_strain) &
    !$omp private(m) &    
    !$omp firstprivate(marknum,dt,size,size3,fabrictransformmod,ptmod,cartspher,Xol,minx2,maxx2,strainmax,ncyc) &
    !$omp firstprivate(nx1,nx2,nx3,x1min,x2min,x3min,x1max,x2max,x3max,x1periodic,x2periodic,x3periodic)
@@ -557,11 +548,9 @@
       
          IF(fabrictransformmod > 0 .AND. rocktype(m)<10) CALL rocktypecheck(m)
  
-         mx123(m,ncyc,1) = REAL(mx1(m),4)
-         mx123(m,ncyc,2) = REAL(mx2(m),4)
-         mx123(m,ncyc,3) = REAL(mx3(m),4)
+         CALL save_position(m,ncyc)
          mrtYY(m,ncyc,1) = INT(rocktype(m),1)
-         mrtYY(m,ncyc,2) = INT(mYY(m),1)
+         IF(yinyang == 2) mrtYY(m,ncyc,2) = INT(mYY(m),1)
 
       END IF
 
@@ -569,7 +558,7 @@
    !$omp end parallel do
 
    !$omp parallel do & 
-   !$omp schedule(dynamic) &
+   !$omp schedule(dynamic,16) &
    !$omp shared(mx1,mx2,mx3,mx123,mrtYY,mYY,X1,X2,X3,Dij,Ui,Fd,epsnot,rocktype,max_strain) &
    !$omp private(tid,m,i1,i2,i3,fractdisl) &    
    !$omp firstprivate(marknum,dt,strainmax,ncyc) &
@@ -586,7 +575,7 @@
 
 !!! Interpolate velocity gradient tensor
 
-         tid =  OMP_GET_THREAD_NUM() + 1
+         tid =  OMP_GET_THREAD_NUM()*tpad + 1
 
          CALL gradientcalc(tid,mx1(m),mx2(m),mx3(m),i1,i2,i3,mYY(m))
          IF(epsnot(tid) == 0) THEN
@@ -607,11 +596,13 @@
 !!! Deactivate aggregate that has cumulated enough deformation
          IF(max_strain(m) >= strainmax) THEN
             rocktype(m) = rocktype(m) + 100
-            mx123(m,1:ncyc,1) = REAL(mx1(m),4)
-            mx123(m,1:ncyc,2) = REAL(mx2(m),4)
-            mx123(m,1:ncyc,3) = REAL(mx3(m),4)
+            IF(trajmode == 0) THEN
+               mx123(m,1:ncyc,1) = REAL(mx1(m),4)
+               mx123(m,1:ncyc,2) = REAL(mx2(m),4)
+               mx123(m,1:ncyc,3) = REAL(mx3(m),4)
+            END IF
             mrtYY(m,1:ncyc,1) = INT(rocktype(m),1)
-            mrtYY(m,1:ncyc,2) = INT(mYY(m),1)
+            IF(yinyang == 2) mrtYY(m,1:ncyc,2) = INT(mYY(m),1)
          END IF
 
 60    END IF
@@ -638,7 +629,7 @@
    call MPI_Allreduce(numstrainmax, numstrainmax_sum, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, errMPI)
 
    if ( rankMPI .eq. 1 ) then
-      write(*,'(a,1i)') '    Total number of aggregates that have reached strainmax = ',numstrainmax_sum
+      write(*,'(a,i0)') '    Total number of aggregates that have reached strainmax = ',numstrainmax_sum
       write(*,*)
    endif
 
@@ -694,6 +685,7 @@
    SUBROUTINE forwardLPOadvection2D(ncyc)
 
    USE comvar
+   USE fabstore, ONLY : dsmerge
    USE omp_lib
 
    IMPLICIT NONE
@@ -718,11 +710,11 @@
    wtime = MPI_Wtime()
 
    !$omp parallel do & 
-   !$omp schedule(dynamic) &
+   !$omp schedule(dynamic,16) &
    !$omp shared(mx1,mx2,mx123,mrtYY,X1,X2,Dij,Ui,Fd,Fij,e,l,epsnot) &
-   !$omp shared(odf,odf_ens,acs,acs_ens,rocktype,rho,fractdislrock) &
+   !$omp shared(rocktype,rho,fractdislrock) &
    !$omp private(tid,m,i1,i2,fractdisl,rocktype_old) &    
-   !$omp firstprivate(marknum,dt,size,size3,alt,lambda,Xol,Mob,chi,tau,stressexp,acs0,ncyc) &
+   !$omp firstprivate(marknum,dt,size,size3,alt,lambda,Xol,Mob,chi,tau,stressexp,ncyc) &
    !$omp firstprivate(fsemod,fabrictransformmod,fractdislmod,uppermantlemod,x1min,x2min,x1max,x2max,nx1,nx2)
    DO m = 1 , marknum
  
@@ -736,7 +728,7 @@
 
 !!! Interpolate velocity gradient tensor
 
-         tid =  OMP_GET_THREAD_NUM() + 1
+         tid =  OMP_GET_THREAD_NUM()*tpad + 1
 
          CALL gradientcalc2D(tid,mx1(m),mx2(m),i1,i2)
          IF(epsnot(tid) == 0) THEN
@@ -756,9 +748,11 @@
 
 50    END IF
 
+      !Apply the accumulated strain increments before a change of rocktype
+      IF(dsmerge > 0d0 .AND. INT(mrtYY(m,ncyc+1,1)) /= rocktype(m)) CALL strain_flush(m)
+
       !New position for next timestep
-      mx1(m) = dble(mx123(m,ncyc+1,1))
-      mx2(m) = dble(mx123(m,ncyc+1,2))
+      CALL next_position(m,ncyc)
       rocktype(m) = INT(mrtYY(m,ncyc+1,1))
       !Reset fabric
       IF(fabrictransformmod == 2 .AND. mrtYY(m,ncyc,1) .NE. mrtYY(m,ncyc+1,1)) CALL resetfabric(m)
@@ -785,6 +779,7 @@
    SUBROUTINE forwardLPOadvection3D(ncyc)
 
    USE comvar
+   USE fabstore, ONLY : dsmerge
    USE omp_lib
 
    IMPLICIT NONE
@@ -809,11 +804,11 @@
    wtime = MPI_Wtime()
 
    !$omp parallel do & 
-   !$omp schedule(dynamic) &
+   !$omp schedule(dynamic,16) &
    !$omp shared(mx1,mx2,mx3,mx123,mrtYY,mYY,X1,X2,X3,Dij,Ui,Fd,Fij,e,l,epsnot) &
-   !$omp shared(odf,odf_ens,acs,acs_ens,rocktype,rho,fractdislrock) &
+   !$omp shared(rocktype,rho,fractdislrock) &
    !$omp private(tid,m,i1,i2,i3,fractdisl,rocktype_old) &    
-   !$omp firstprivate(marknum,timesum,dt,size,size3,alt,lambda,Xol,Mob,chi,tau,stressexp,acs0,ncyc) &
+   !$omp firstprivate(marknum,timesum,dt,size,size3,alt,lambda,Xol,Mob,chi,tau,stressexp,ncyc) &
    !$omp firstprivate(fsemod,fabrictransformmod,fractdislmod,uppermantlemod,x1min,x2min,x3min,x1max,x2max,x3max,nx1,nx2,nx3)
    DO m = 1 , marknum
 
@@ -827,7 +822,7 @@
 
 !!! Interpolate velocity gradient tensor
 
-         tid =  OMP_GET_THREAD_NUM() + 1
+         tid =  OMP_GET_THREAD_NUM()*tpad + 1
 
          CALL gradientcalc(tid,mx1(m),mx2(m),mx3(m),i1,i2,i3,mYY(m))
          IF(epsnot(tid) == 0) THEN
@@ -847,11 +842,12 @@
 
 50    END IF
 
+      !Apply the accumulated strain increments before a change of rocktype
+      IF(dsmerge > 0d0 .AND. INT(mrtYY(m,ncyc+1,1)) /= rocktype(m)) CALL strain_flush(m)
+
       !New position for next timestep
-      mx1(m) = dble(mx123(m,ncyc+1,1))
-      mx2(m) = dble(mx123(m,ncyc+1,2))
-      mx3(m) = dble(mx123(m,ncyc+1,3))
-      mYY(m) = INT(mrtYY(m,ncyc+1,2))
+      CALL next_position(m,ncyc)
+      IF(yinyang == 2) mYY(m) = INT(mrtYY(m,ncyc+1,2))
       rocktype(m) = INT(mrtYY(m,ncyc+1,1))
       !Reset fabric
       IF(fabrictransformmod == 2 .AND. mrtYY(m,ncyc,1) .NE. mrtYY(m,ncyc+1,1)) CALL resetfabric(m)
@@ -869,3 +865,181 @@
    RETURN
 
    END SUBROUTINE forwardLPOadvection3D
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Update all fabrics with the accumulated strain increments   !!
+!!! (option dsmerge > 0)                                        !!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE strain_flush_all
+
+   USE comvar
+   USE fabstore, ONLY : dsmerge
+
+   IMPLICIT NONE
+
+   INTEGER :: m
+
+   IF(dsmerge <= 0d0 .OR. fsemod > 0 .OR. texmod > 0) RETURN
+
+   !$omp parallel do schedule(dynamic,16) private(m)
+   DO m = 1 , marknum
+      CALL strain_flush(m)
+   END DO
+   !$omp end parallel do
+
+   END SUBROUTINE strain_flush_all
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Save the position reached at cycle ncyc of the backward run !!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE save_position(m,ncyc)
+
+   USE comvar
+
+   IMPLICIT NONE
+
+   INTEGER, INTENT(IN) :: m,ncyc
+   INTEGER :: k
+   INTEGER(8) :: i,d,np
+   DOUBLE PRECISION :: x(3),stp(3)
+
+   x = (/ mx1(m),mx2(m),mx3(m) /)
+
+   IF(trajmode == 0) THEN
+      DO k = 1, dimensions ; mx123(m,ncyc,k) = REAL(x(k),4) ; END DO
+      RETURN
+   END IF
+
+   stp = (/ x1stp,x2stp,x3stp /)
+
+   DO k = 1, dimensions
+
+      i = NINT(x(k)/stp(k)*16384d0,8)
+
+      IF(ncyc == ncycmax) THEN
+         mx123(m,1,k) = REAL(x(k),4)
+      ELSE
+         d = i - ipos(m,k)
+         !Aggregate that crossed a periodic boundary
+         IF(ABS(d) > 32767) THEN
+            np = 0
+            IF(k == 1 .AND. x1periodic > 0) np = (nx1-1)*16384_8
+            IF(k == 2 .AND. x2periodic > 0) np = (nx2-1)*16384_8
+            IF(k == 3 .AND. x3periodic > 0) np = (nx3-1)*16384_8
+            d = d - SIGN(np,d)
+            IF(ABS(d) > 32767) THEN
+               print *,'Displacement larger than 2 cells for aggregate',m,', set DREX_TRAJ=0'
+               STOP 1
+            END IF
+         END IF
+         mdx(m,ncyc,k) = INT(d,2)
+      END IF
+
+      ipos(m,k) = i
+
+   END DO
+
+   END SUBROUTINE save_position
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Forward run: move from the position at cycle ncyc to that  !!!
+!!! at cycle ncyc+1                                            !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE next_position(m,ncyc)
+
+   USE comvar
+
+   IMPLICIT NONE
+
+   INTEGER, INTENT(IN) :: m,ncyc
+   INTEGER :: k
+   DOUBLE PRECISION :: x(3),stp(3)
+
+   x = 0d0
+
+   IF(trajmode == 0) THEN
+
+      DO k = 1, dimensions ; x(k) = dble(mx123(m,ncyc+1,k)) ; END DO
+
+   ELSE
+
+      stp = (/ x1stp,x2stp,x3stp /)
+      DO k = 1, dimensions
+         ipos(m,k) = ipos(m,k) - mdx(m,ncyc,k)
+         x(k) = ipos(m,k)*stp(k)/16384d0
+      END DO
+
+      !Periodic boundaries (same units, so that the sum of the displacements remains exact)
+      IF(x1periodic > 0) CALL wrap(1,x1min,x1max,nx1)
+      IF(x2periodic > 0) CALL wrap(2,x2min,x2max,nx2)
+      IF(x3periodic > 0 .AND. dimensions == 3) CALL wrap(3,x3min,x3max,nx3)
+
+      !Final position without rounding
+      IF(ncyc+1 == ncycmax) THEN
+         DO k = 1, dimensions ; x(k) = dble(mx123(m,1,k)) ; END DO
+      END IF
+
+   END IF
+
+   mx1(m) = x(1) ; mx2(m) = x(2)
+   IF(dimensions == 3) mx3(m) = x(3)
+
+   CONTAINS
+
+      SUBROUTINE wrap(k,xmin,xmax,nx)
+      INTEGER, INTENT(IN) :: k,nx
+      DOUBLE PRECISION, INTENT(IN) :: xmin,xmax
+      IF(x(k) < xmin) ipos(m,k) = ipos(m,k) + (nx-1)*16384_8
+      IF(x(k) > xmax) ipos(m,k) = ipos(m,k) - (nx-1)*16384_8
+      x(k) = ipos(m,k)*stp(k)/16384d0
+      END SUBROUTINE wrap
+
+   END SUBROUTINE next_position
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Maximum memory of the fabrics: only the phases whose fabric !!
+!!! is modified along the path of an aggregate are allocated    !!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE fabric_memory
+
+   USE comvar
+   USE fabstore
+
+   IMPLICIT NONE
+
+   include 'mpif.h'
+
+   INTEGER :: m,n1,n2,rt1,errMPI,rankMPI
+   DOUBLE PRECISION :: loc(3),tot(3),mmax
+
+   IF(fsemod > 0 .OR. texmod > 0) RETURN
+
+   n1 = 0 ; n2 = 0
+   !$omp parallel do schedule(static) private(m,rt1) reduction(+:n1,n2)
+   DO m = 1 , marknum
+      IF(uppermantlemod > 0) THEN
+         IF(ANY(mrtYY(m,1:ncycmax-1,1) == 1)) THEN ; n1 = n1 + 1 ; n2 = n2 + 1 ; END IF
+      ELSE
+         IF(ANY(mrtYY(m,1:ncycmax-1,1) == 1)) n2 = n2 + 1
+         IF(ANY(mrtYY(m,1:ncycmax-1,1) < 10 .AND. mrtYY(m,1:ncycmax-1,1) /= 3)) n1 = n1 + 1
+      END IF
+   END DO
+   !$omp end parallel do
+   IF(Xol(1) >= 1d0) n2 = 0
+
+   loc = (/ DBLE(n1),DBLE(n2),(DBLE(n1)+DBLE(n2))*fab_words(size)*8d0/1d9 /)
+   call MPI_Allreduce(loc,tot,3,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,errMPI)
+   call MPI_Allreduce(loc(3),mmax,1,MPI_DOUBLE_PRECISION,MPI_MAX,MPI_COMM_WORLD,errMPI)
+   call MPI_COMM_RANK(MPI_COMM_WORLD,rankMPI,errMPI)
+
+   if ( rankMPI .eq. 0 ) then
+      write(*,'(a,i0,a,i0)') ' Aggregates with evolving fabric: main phase ',NINT(tot(1)),', minor phase ',NINT(tot(2))
+      write(*,'(a,f9.3,a,f9.3,a)') ' Memory needed for the fabrics is at most ',tot(3),' GB, of which ',mmax,' in the largest MPI process'
+      write(*,*)
+   endif
+
+   END SUBROUTINE fabric_memory

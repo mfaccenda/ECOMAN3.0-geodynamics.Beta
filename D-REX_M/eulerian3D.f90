@@ -57,12 +57,18 @@
 
    INTEGER :: i1,i2,i3 
 
-   i1 = 1; i2 = 1; i3 = 1
+   !First guess for regular grids, then the same search as for irregular grids
+   i1 = MAX(1,MIN(nx1-1,INT(MAX(-1d0,MIN(DBLE(nx1),(x10-x1min)/x1stp)))+1))
+   i2 = MAX(1,MIN(nx2-1,INT(MAX(-1d0,MIN(DBLE(nx2),(x20-x2min)/x2stp)))+1))
+   i3 = MAX(1,MIN(nx3-1,INT(MAX(-1d0,MIN(DBLE(nx3),(x30-x3min)/x3stp)))+1))
 
+   DO WHILE (i1 > 1 .AND. X1(MAX(i1,1)) >= x10) ; i1 = i1-1 ; ENDDO
    DO WHILE (X1(i1+1) .LT. x10 .AND. i1 .LT. nx1-1) ; i1 = i1+1 ; ENDDO
 
+   DO WHILE (i2 > 1 .AND. X2(MAX(i2,1)) >= x20) ; i2 = i2-1 ; ENDDO
    DO WHILE (X2(i2+1) .LT. x20 .AND. i2 .LT. nx2-1) ; i2 = i2+1 ; ENDDO
       
+   DO WHILE (i3 > 1 .AND. X3(MAX(i3,1)) >= x30) ; i3 = i3-1 ; ENDDO
    DO WHILE (X3(i3+1) .LT. x30 .AND. i3 .LT. nx3-1) ; i3 = i3+1 ; ENDDO
                  
    RETURN
@@ -823,7 +829,6 @@
 
    IMPLICIT NONE
 
-   include 'mpif.h'
    INTEGER :: m,i1,i2,i3,yy
    ! indices of the closest upper-left grid point
 
@@ -834,16 +839,6 @@
    DOUBLE PRECISION :: ky1,ky2,ky3,ky4,dy
    DOUBLE PRECISION :: kz1,kz2,kz3,kz4,dz
    ! RGK intermediate for streamlines calculation 
-   integer :: errMPI,rankMPI
-   !M3E!!!!!!!!!!!!!!!!!!!!!
-
-   !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-   ! Get MPI info
-   call MPI_COMM_RANK(MPI_COMM_WORLD,rankMPI,errMPI)
-   rankMPI = rankMPI + 1
-   !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-
    X1i = mx1(m) ; X2i = mx2(m) ; X3i = mx3(m)
 
    yy = mYY(m)
@@ -862,7 +857,7 @@
    !!! Check for periodicity along x1
    IF(x1periodic > 0) THEN
       IF(X1i < x1min) X1i = x1max + X1i - x1min
-      IF(X1i > x1max) X1i = x1min - X1i - x1max
+      IF(X1i > x1max) X1i = x1min + X1i - x1max
    ELSE
       !IF(X1i < x1min) X1i = x1min ; IF (X1i > x1max) X1i = x1max
    END IF
@@ -900,7 +895,7 @@
    !!! Check for periodicity along x1
    IF(x1periodic > 0) THEN
       IF(X1i < x1min) X1i = x1max + X1i - x1min
-      IF(X1i > x1max) X1i = x1min - X1i - x1max
+      IF(X1i > x1max) X1i = x1min + X1i - x1max
    ELSE
       !IF(X1i < x1min) X1i = x1min ; IF (X1i > x1max) X1i = x1max
    END IF
@@ -938,7 +933,7 @@
    !!! Check for periodicity along x1
    IF(x1periodic > 0) THEN
       IF(X1i < x1min) X1i = x1max + X1i - x1min
-      IF(X1i > x1max) X1i = x1min - X1i - x1max
+      IF(X1i > x1max) X1i = x1min + X1i - x1max
    ELSE
       !IF(X1i < x1min) X1i = x1min ; IF (X1i > x1max) X1i = x1max
    END IF

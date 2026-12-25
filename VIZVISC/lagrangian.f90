@@ -46,7 +46,7 @@
 !!! subroutine lagrangian_output, saving fse, hexagonal symmetry axis, etc. !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE lagrangian_output(dt_str4,cijkl_dir,output_dir)
+   SUBROUTINE lagrangian_output(dt_str5,cijkl_dir,output_dir)
 
    USE comvar
    USE omp_lib
@@ -86,7 +86,7 @@
    CHARACTER (len=*) :: cijkl_dir,output_dir
    CHARACTER (len(trim(cijkl_dir))) :: str1
    CHARACTER (len(trim(output_dir))) :: str2
-   CHARACTER (4) :: dt_str4
+   CHARACTER (5) :: dt_str5
    INTEGER(HID_T)  :: file_id, group_id, dataspace_id, dataset_id, attr_id, dcpl,memtype ! Handles
    INTEGER     ::   error  ! Error flag
    DOUBLE PRECISION :: dum_db(5)
@@ -94,7 +94,7 @@
    str1=trim(cijkl_dir)
    str2=trim(output_dir)
 
-   filename = str2//'lagrangian'//dt_str4//'.h5'
+   filename = str2//'lagrangian'//dt_str5//'.h5'
 
 !!! Select aggregates with sufficient deformation
    ln_fse_num = 0
@@ -246,7 +246,7 @@ END IF
    CALL H5close_f(error)
   
    !Make xmf file for visualization in Paraview
-   filenamexmf = str2//'XDMF.lagrangian'//dt_str4//'.xmf'
+   filenamexmf = str2//'XDMF.lagrangian'//dt_str5//'.xmf'
 
    OPEN(19,file=filenamexmf,status='replace')
    WRITE(19,'(a)') '<?xml version="1.0" ?>'
@@ -260,25 +260,25 @@ END IF
    WRITE(19,*) ' '
    WRITE(19,'(a,i0,a)') '          <Topology Type="POLYVERTEX" NodesPerElement="',ln_fse_num,'"> </Topology>'
    WRITE(19,'(a)') '          <Geometry Type="XYZ">'
-   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str4,'.h5:/xyz </DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/xyz </DataItem>'
    WRITE(19,'(a)') '          </Geometry>'
    WRITE(19,'(a)') ' '
    
    IF(rocktypemod .NE. 0) THEN
       WRITE(19,'(a)') '          <Attribute Type="Scalar" Center="Node" Name="rocktype">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str4,'.h5:/rocktype</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/rocktype</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
    END IF
 
    IF(fseminmod .NE. 0) THEN
       WRITE(19,'(a)') '          <Attribute Type="Vector" Center="Node" Name="fsemin">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str4,'.h5:/fse_min</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/fse_min</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
    END IF
    
    IF(fsemaxmod .NE. 0) THEN
       WRITE(19,'(a)') '          <Attribute Type="Vector" Center="Node" Name="fsemax">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str4,'.h5:/fse_max</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/fse_max</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
    END IF
    
@@ -326,7 +326,7 @@ END IF
    !$omp end parallel
 
    !!! Write infos in hdf5 format
-   filename = str2//'3Dfse'//dt_str4//'.h5'
+   filename = str2//'3Dfse'//dt_str5//'.h5'
 
    !Initialize FORTRAN interface.
 
@@ -395,7 +395,7 @@ END IF
    CALL H5close_f(error)
   
    !Make xmf file for visualization in Paraview
-   filenamexmf = str2//'XDMF.3Dfse'//dt_str4//'.xmf'
+   filenamexmf = str2//'XDMF.3Dfse'//dt_str5//'.xmf'
 
    OPEN(19,file=filenamexmf,status='replace')
    WRITE(19,'(a)') '<?xml version="1.0" ?>'
@@ -409,17 +409,17 @@ END IF
    WRITE(19,*) ' '
    WRITE(19,'(a,i0,a)') '          <Topology Type="POLYVERTEX" NodesPerElement="',marknum,'"> </Topology>'
    WRITE(19,'(a)') '          <Geometry Type="XYZ">'
-   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',marknum,' 3">3Dfse',dt_str4,'.h5:/xyz </DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',marknum,' 3">3Dfse',dt_str5,'.h5:/xyz </DataItem>'
    WRITE(19,'(a)') '          </Geometry>'
    WRITE(19,'(a)') ' '
    
 
    WRITE(19,'(a)') '          <Attribute Type="Tensor" Center="Node" Name="Left stretch tensor">'
-   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',marknum,' 9">3Dfse',dt_str4,'.h5:/V</DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',marknum,' 9">3Dfse',dt_str5,'.h5:/V</DataItem>'
    WRITE(19,'(a)') '          </Attribute>'
 
    WRITE(19,'(a)') '          <Attribute Type="Scalar" Center="Node" Name="rocktype">' 
-   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',marknum,' 1">3Dfse',dt_str4,'.h5:/rocktype</DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',marknum,' 1">3Dfse',dt_str5,'.h5:/rocktype</DataItem>'
    WRITE(19,'(a)') '          </Attribute>' 
 
    WRITE(19,'(a)') ' '
