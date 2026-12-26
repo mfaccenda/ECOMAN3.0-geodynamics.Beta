@@ -320,7 +320,7 @@
          CALL DEM(Cback,Vmax,Cdem) 
 
          !Find DEM elastic tensor according to porosity of the geodynamic model
-         j = INT(Vmax/Vstp) + 1
+         j = INT(Vmax/Vstp+1d-6) + 1
          Sav(:,:,i) = Cdem(j,:,:)
 
          IF(ptmod == 0 .OR. spomod == 2) rho(1) = ro_back*(1.0-Vmax) + ro_incl*Vmax

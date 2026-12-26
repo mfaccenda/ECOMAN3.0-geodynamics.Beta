@@ -272,7 +272,7 @@
    DOUBLE PRECISION, DIMENSION(3,3,3,3) :: c0dem,Cback3,Cinc3,Ctemp,dC1,dC2,dC3,dC4
 
    Vmin = 0d0
-   ncyc=INT((Vmaxm-Vmin)/Vstp)+1
+   ncyc=INT((Vmaxm-Vmin)/Vstp+1d-6)+1 !1d-6: 0.3/0.1 = 2.9999999999999996
    ALLOCATE(Vol(ncyc))
    DO ii = 1,ncyc
       Vol(ii) = Vmin + Vstp*(ii-1)

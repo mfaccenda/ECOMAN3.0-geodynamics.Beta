@@ -442,7 +442,7 @@
 
       integer :: i,NROT,i1,i2,NDVC
       integer, dimension(3) :: IHS
-      double precision, dimension(3) :: EGDI,EGVO
+      double precision, dimension(3) :: EGDI,EGVO,ADVB
       double precision, dimension(3,3) :: DI,VO,VECDI,VECVO
       double precision, dimension(6,6) :: CEC
       double precision, dimension(21) :: XH,XD
@@ -532,7 +532,29 @@
          SCN=sqrt(VECDI(1,i1)**2D0+VECDI(2,i1)**2D0+            &
                   VECDI(3,i1)**2D0)
          VECDI(:,i1)=VECDI(:,i1)/SCN
+         ADVB(i1)=ADVC
       end do
+
+      ! Two equal eigenvalues, e.g., hexagonal tensors of the layered model:
+      ! the axes normal to the symmetry axis are arbitrary, and their bisectors 
+      ! may be not orthogonal. Keep the axis with the best match and make the
+      ! others normal to it
+
+      if (min(EGDI(1)-EGDI(2),EGDI(2)-EGDI(3))<1D-6*abs(EGDI(1)) .or. &
+          min(EGVO(1)-EGVO(2),EGVO(2)-EGVO(3))<1D-6*abs(EGVO(1))) then
+         i=minloc(ADVB,1)
+         i1=mod(i,3)+1
+         i2=mod(i+1,3)+1
+         if (abs(dot_product(VECDI(:,i),VECDI(:,i1)))>            &
+             abs(dot_product(VECDI(:,i),VECDI(:,i2)))) then
+            NDVC=i1 ; i1=i2 ; i2=NDVC
+         end if
+         VECDI(:,i1)=VECDI(:,i1)-dot_product(VECDI(:,i),VECDI(:,i1))*VECDI(:,i)
+         VECDI(:,i1)=VECDI(:,i1)/sqrt(sum(VECDI(:,i1)**2))
+         VECDI(1,i2)=VECDI(2,i)*VECDI(3,i1)-VECDI(3,i)*VECDI(2,i1)
+         VECDI(2,i2)=VECDI(3,i)*VECDI(1,i1)-VECDI(1,i)*VECDI(3,i1)
+         VECDI(3,i2)=VECDI(1,i)*VECDI(2,i1)-VECDI(2,i)*VECDI(1,i1)
+      end if
 
       ! Higher symmetry axis
 

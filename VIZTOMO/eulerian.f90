@@ -63,7 +63,7 @@ DOUBLE PRECISION :: PwaveMod,SwaveMod,Nparam,Lparam,Gc,Gs,G3D,phi,lr,cr,sfact
 DOUBLE PRECISION :: perca,percanis,perchexa,perctetra,percortho,percmono,perctri
 DOUBLE PRECISION :: xx,yy,zz,phi1,theta,phi2,azi(3)
 DOUBLE PRECISION :: Vp01,Vp02,Vs01,Vs02,ro1,ro2,reflPP,reflSS,reflPS
-DOUBLE PRECISION :: Pcritangle
+DOUBLE PRECISION :: Pcritangle,x1sc,x3sc
 DOUBLE PRECISION :: a,b,c,d,E1,F,G1,H,D1,p,k1,k2,j1,j2
 !Buffers
 INTEGER, DIMENSION(:), ALLOCATABLE :: idx
@@ -1690,11 +1690,12 @@ IF(dimensions == 3 .AND. azimod > 0) THEN
 
       phi = pi/2d0 !parallel to x2 axis
 
-      aziscalex1 = aziscalex1*deg2rad
-      aziscalex3 = aziscalex3*deg2rad
+      !Position of the scale vector in radians
+      x1sc = aziscalex1*deg2rad
+      x3sc = aziscalex3*deg2rad
 
       !Rotate first around Y by theta, then around Z by phi      
-      phi1 = aziscalex1 ; theta = aziscalex3 ; phi2 = 0d0
+      phi1 = x1sc ; theta = x3sc ; phi2 = 0d0
       CALL rotmatrixZYZ(phi1,theta,phi2,acs)
 
       azi(:) = azimuthal(:,azinum)
@@ -1711,9 +1712,9 @@ IF(dimensions == 3 .AND. azimod > 0) THEN
       xyz(2,k) = aziscalex2
       xyz(3,k) = aziscalex3
    ELSE IF(cartspher == 2) THEN
-      xyz(1,k)=aziscalex2*sin(aziscalex3)*cos(aziscalex1)
-      xyz(2,k)=aziscalex2*sin(aziscalex3)*sin(aziscalex1)
-      xyz(3,k)=aziscalex2*cos(aziscalex3)
+      xyz(1,k)=aziscalex2*sin(x3sc)*cos(x1sc)
+      xyz(2,k)=aziscalex2*sin(x3sc)*sin(x1sc)
+      xyz(3,k)=aziscalex2*cos(x3sc)
    END IF
    dum_int(1)=3
    dum_int(2)=azinum
@@ -1741,7 +1742,7 @@ IF(dimensions == 3 .AND. azimod > 0) THEN
    WRITE(19,'(a)') ' '
    WRITE(19,'(a)') '   <Grid Name="materialSwarm" >'
    WRITE(19,'(a)') ' '
-   WRITE(19,'(a,1f10.8,a)') '      <Time Value="',timesum,'" />'
+   WRITE(19,'(a,1PE12.4,a)') '      <Time Value="',timesum,'" />'
    WRITE(19,*) ' '
    WRITE(19,'(a,i0,a)') '          <Topology Type="POLYVERTEX" NodesPerElement="',azinum,'"> </Topology>'
    WRITE(19,'(a)') '          <Geometry Type="XYZ">'

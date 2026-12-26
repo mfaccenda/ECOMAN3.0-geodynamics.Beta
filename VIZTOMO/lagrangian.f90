@@ -80,6 +80,8 @@
 
    DOUBLE PRECISION :: PwaveMod,SwaveMod
    LOGICAL :: rundem
+   INTEGER :: nfse
+   LOGICAL, SAVE :: firstspo = .TRUE.
    DOUBLE PRECISION, DIMENSION(6,6) :: Cstilwe,C
    DOUBLE PRECISION, DIMENSION(1000,6,6) :: Cdem
 
@@ -100,7 +102,9 @@
 !!! Select aggregates with sufficient deformation
    ln_fse_num = 0
    DO m = 1,marknum
-      IF(ln_fse(m)>=ln_fse_min .AND. Sav(v11,m) > 0) THEN 
+      !Sav is not available when the input file contains only Fij (fsemod = 1)
+      IF(fsemod == 0) THEN ; IF(Sav(v11,m) <= 0d0) CYCLE ; END IF
+      IF(ln_fse(m)>=ln_fse_min) THEN 
       IF(mx1(m) >= n1first .AND. mx1(m) <= n1last) THEN
       IF(mx2(m) >= n2first .AND. mx2(m) <= n2last) THEN
       IF(mx3(m) >= n3first .AND. mx3(m) <= n3last) THEN
@@ -113,7 +117,9 @@
 
    ln_fse_num = 0
    DO m = 1,marknum
-      IF(ln_fse(m)>=ln_fse_min .AND. Sav(v11,m) > 0) THEN
+      !Sav is not available when the input file contains only Fij (fsemod = 1)
+      IF(fsemod == 0) THEN ; IF(Sav(v11,m) <= 0d0) CYCLE ; END IF
+      IF(ln_fse(m)>=ln_fse_min) THEN
       IF(mx1(m) >= n1first .AND. mx1(m) <= n1last) THEN
       IF(mx2(m) >= n2first .AND. mx2(m) <= n2last) THEN
       IF(mx3(m) >= n3first .AND. mx3(m) <= n3last) THEN
@@ -190,8 +196,10 @@ END IF
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 IF(spomod > 0) THEN
   
-   !!! Read input file infos for DEM model and allocate TD database matrices
-   CALL initspo
+   !!! Read input file infos for DEM model and allocate TD database matrices,
+   !!! only once when several files are processed
+   IF(firstspo) CALL initspo
+   firstspo = .FALSE.
 
    !$omp parallel    
    nt = OMP_GET_NUM_THREADS()
@@ -224,18 +232,23 @@ IF(spomod > 0) THEN
       !Read porosity from geodynamic model
       IF(meltspomod > 0) CALL readmeltcontent(cijkl_dir)    
 
-      ALLOCATE(l(nt,3,3),e(nt,3,3),epsnot(nt))
+      IF(.NOT. ALLOCATED(l)) ALLOCATE(l(nt,3,3),e(nt,3,3),epsnot(nt))
 
    END IF
 
    !!! SPO from constant tensors defined in spo_input.dat
    IF(spomod == 1 .AND. ptmod == 0) CALL stilwe(1,mtk(1),mpgpa(1),Cstilwe) 
-   IF(spomod == 2) CALL DEM(Cback,Vmax,Cdem) 
+   IF(spomod == 2) THEN
+      Vmaxm = Vmax
+      !The porosity of the geodynamic model can be higher than Vmax
+      IF(meltspomod > 0) Vmaxm = MAX(Vmax,MAXVAL(meltmark)+Vstp)
+      CALL DEM(Cback,Vmaxm,Cdem) 
+   END IF
 
    !$omp parallel & 
    !$omp shared(idx,Sav,Cback,meltmark,Rotm,rho,mx1,mx2,mx3,mYY,Ui,Ux,Dij,e,l,epsnot) &
-   !$omp private(i,j,m,C,tid,i1,i2,i3,ti,dm,Vmaxm,phi1,theta,phi2,acs,pphi1,ttheta,pphi2,acs1,Rotm1,evects,evals,c2,lrot,w3,a0,Cdem,rundem) &    
-   !$omp firstprivate(ln_fse_num,spomod,ptmod,meltspomod,spograinmod,sporockmod,dimensions,Vstp,Cstilwe,phi_spo,ro_back,ro_incl)
+   !$omp private(i,j,m,C,tid,i1,i2,i3,ti,dm,Vmaxm,phi1,theta,phi2,acs,pphi1,ttheta,pphi2,acs1,Rotm1,evects,evals,c2,lrot,w3,a0,rundem) &    
+   !$omp firstprivate(Cdem,ln_fse_num,spomod,ptmod,meltspomod,spograinmod,sporockmod,dimensions,Vstp,Cstilwe,phi_spo,ro_back,ro_incl)
    !$omp do schedule(guided,8)
    DO m = 1,ln_fse_num
       
@@ -357,7 +370,7 @@ IF(spomod > 0) THEN
             END IF
          !Find DEM elastic tensor with constant porosity = Vmax
          ELSE
-            j = INT(Vmax/Vstp) + 1
+            j = INT(Vmax/Vstp+1d-6) + 1
             C = Cdem(j,:,:)
             rho(i) = ro_back*(1.0-Vmax) + ro_incl*Vmax
          END IF
@@ -378,7 +391,7 @@ IF(spomod > 0) THEN
             !Find DEM elastic tensor with constant porosity = Vmax
             ELSE
                CALL DEM(C,Vmax,Cdem)
-               j = INT(Vmax/Vstp) + 1
+               j = INT(Vmax/Vstp+1d-6) + 1
                C = Cdem(j,:,:)
                rho(i) = rho(i)*(1.0-Vmax) + ro_incl*Vmax
             END IF
@@ -403,6 +416,7 @@ IF(spomod > 0) THEN
 
 
    IF(spomod > 1 .AND. meltspomod > 0) DEALLOCATE(meltmark)
+   IF(spomod > 1) DEALLOCATE(Ui,Ux,Dij)
 
    !!! Write infos in hdf5 format for SKS splitting modeling
    command = 'mkdir '//str2//'SPO/'
@@ -777,20 +791,23 @@ END IF
 
    END DO
 
-   !Save coordinatesh tensor
+   !Only the aggregates inside the grid are saved
+   nfse = i
+
+   !Save coordinates
    dum_int(1)=3
-   dum_int(2)=marknum
+   dum_int(2)=nfse
    CALL loadsave_double(0,2,file_id,dum_int(1:2),H5T_NATIVE_DOUBLE,mxyz,'xyz',1)
    DEALLOCATE(mxyz)
 
    !Save left stretch tensor
    dum_int(1)=9
-   dum_int(2)=marknum
+   dum_int(2)=nfse
    CALL loadsave_double(0,2,file_id,dum_int(1:2),H5T_NATIVE_DOUBLE,LS,'V',1)
    DEALLOCATE(LS)
 
    !Save rocktype
-   CALL loadsave_integer(0,1,file_id,marknum,H5T_NATIVE_INTEGER,rt1,'rocktype',1)
+   CALL loadsave_integer(0,1,file_id,nfse,H5T_NATIVE_INTEGER,rt1,'rocktype',1)
    DEALLOCATE(rt1)
    
    !Terminate access to the file.
@@ -810,21 +827,21 @@ END IF
    WRITE(19,'(a)') ' '
    WRITE(19,'(a)') '   <Grid Name="materialSwarm" >'
    WRITE(19,'(a)') ' '
-   WRITE(19,'(a,1f10.8,a)') '      <Time Value="',timesum,'" />'
+   WRITE(19,'(a,1PE12.4,a)') '      <Time Value="',timesum,'" />'
    WRITE(19,*) ' '
-   WRITE(19,'(a,i0,a)') '          <Topology Type="POLYVERTEX" NodesPerElement="',marknum,'"> </Topology>'
+   WRITE(19,'(a,i0,a)') '          <Topology Type="POLYVERTEX" NodesPerElement="',nfse,'"> </Topology>'
    WRITE(19,'(a)') '          <Geometry Type="XYZ">'
-   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',marknum,' 3">3Dfse',dt_str5,'.h5:/xyz </DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nfse,' 3">3Dfse',dt_str5,'.h5:/xyz </DataItem>'
    WRITE(19,'(a)') '          </Geometry>'
    WRITE(19,'(a)') ' '
    
 
    WRITE(19,'(a)') '          <Attribute Type="Tensor" Center="Node" Name="Left stretch tensor">'
-   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',marknum,' 9">3Dfse',dt_str5,'.h5:/V</DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nfse,' 9">3Dfse',dt_str5,'.h5:/V</DataItem>'
    WRITE(19,'(a)') '          </Attribute>'
 
    WRITE(19,'(a)') '          <Attribute Type="Scalar" Center="Node" Name="rocktype">' 
-   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',marknum,' 1">3Dfse',dt_str5,'.h5:/rocktype</DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nfse,' 1">3Dfse',dt_str5,'.h5:/rocktype</DataItem>'
    WRITE(19,'(a)') '          </Attribute>' 
 
    WRITE(19,'(a)') ' '

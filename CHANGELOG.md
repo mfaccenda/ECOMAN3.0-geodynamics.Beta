@@ -57,7 +57,7 @@ SPO models (`EXEV/spo.f90`, used by `D_REX_S` and `VIZTOMO`):
 `VIZTOMO`: the elastic tensor assigned to the empty nodes of the Eulerian grid is in GPa (it was in Pa). Vp and Vs of these nodes were 31623 times too large, and `dVp`, `dVs` were wrong in all nodes at the same depth
 
 Compilation: all programs compile with the Intel and GNU compilers, on Intel and AMD CPUs
-   - the flags can be set with the environment variable `FFLAGS` before running `bash_compile`; the default flags have not changed
+   - the flags can be set with the environment variable `FFLAGS` before running `bash_compile`; the default flags have not changed, except for `VIZTOMO`, which now uses the same as `D_REX_S` and `D_REX_M`
    - `VIZTOMO`, `VIZVISC`, `DEMviscous`: integer switches are compared with 0 in the IF conditions (needed by GNU)
    - `VIZVISC`: corrected list of files in `bash_compile` (it did not compile)
 
@@ -95,6 +95,24 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
    - runs with a single MPI process
    - aggregates deleted at the start (yin-yang grids) are not processed
    - the unused serial routine `stifftenzsave` has been removed
+
+- `VIZTOMO` (2026-12-26): results equal to those of the previous version except for rounding errors and for the corrections listed below, and independent of the number of threads. The files of the global cookbook are computed 57 times faster, those of the other cookbooks 15 to 57 times (4 threads, GNU compiler); memory 10 to 40% less. Most of the gain is in the maximum Vp and dVs: without them the files are computed 1.3 to 4 times faster
+   - `voigt21.f90` (new): elastic tensors stored as 21 moduli, with the operations on them
+   - `lagrangian.f90`: the search of the maximum Vp and dVs is vectorised, parallel, and takes opposite directions once
+   - `eulerian.f90`: the interpolation of the aggregates on the nodes, the loops on the grid and the formatting of the specfem3D and PSI files are parallel; the grid cell of an aggregate is found without a search. The log contains the number of empty nodes, not a line for each of them
+   - `spo.f90` (also `D_REX_S`): vectorised interaction tensor for the DEM model; the layered model reads one rock database at a time (400 MB less)
+
+Corrections (2026-12-26) in `VIZTOMO`:
+   - `dec.f90` (also `D_REX_S`): symmetry axis of tensors with two equal eigenvalues, such as those of the layered model (STILWE). The axis was wrong or missing for most of the aggregates (70% in the 3D slab cookbook). Tensors without this symmetry give the same results as before
+   - `loadgrad.f90`: the velocity gradient at the non-periodic boundaries of 3D models was not initialised. It is used by the DEM model, and gave wrong tensors or NaN in the cells next to the boundaries
+   - DEM model with constant tensors (spomod = 2): the tensors computed for the different volume fractions were not passed to the threads, which used random values
+   - DEM model with the LPO as matrix (spomod = 3): the matrix tensor was shared by all threads, which could overwrite it
+   - DEM model: rounding of `Vmax/Vstp` (for example, 0.3/0.1 gave 2 steps), also in `D_REX_S`, and porosity of the geodynamic model higher than `Vmax`
+   - `3Dfse*.h5`: the left stretch tensor had random non-diagonal terms. Only the aggregates inside the grid are saved
+   - `psitomo*.dat`: the coordinates were all 0 because `rad2deg` was not set. Yin-yang grids: the arrays had half of the needed size
+   - runs with several files (`Tinit` < `Tend`) stopped at the second file, and the limits of spherical grids were converted to radians at each file
+   - files that contain only Fij (without `rho` and `Sav`) can be read again
+   - length of the domain with periodic boundaries, used by the DEM model, and time in `XDMF.3Dfse*.xmf` and `XDMF.azianis*.xmf`
 
 --------------------------------------------------------------------------------------------
 

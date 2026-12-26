@@ -130,7 +130,7 @@
    END DO
 
    DEALLOCATE(V1,V2)
-   IF(dimensions == 3) DEALLOCATE(V3)
+   DEALLOCATE(V3)
 
    IF(cartspher == 1) Ux = Ui
    
@@ -376,6 +376,9 @@
 
             !Non-staggered grid
             ELSE
+
+                !Derivatives normal to the non-periodic boundaries remain 0
+                dV = 0d0
 
                 !dVi/dPhi   
                 IF(i1 > 1 .AND. i1 < nx1) THEN

@@ -153,6 +153,7 @@ call read_input_file(cijkl_dir,output_dir)
 
 pi = 3.141592653589793238462643383279
 deg2rad = pi/180.0
+rad2deg = 180.0/pi
 
 IF(vpvsmod == 2 .OR. dvpvsmod == 2 .OR. zoeppritzmod > 0) THEN
 
@@ -213,6 +214,7 @@ END SUBROUTINE read_infos
    INTEGER(HID_T)  :: file_id, group_id, dataspace_id, dataset_id, attr_id, dcpl,memtype !Handles
    INTEGER     ::   error  ! Error flag
    LOGICAL     ::   link_exists
+   LOGICAL, SAVE :: firstfile = .TRUE.
 
    i_dir=trim(cijkl_dir)
 
@@ -282,11 +284,11 @@ END SUBROUTINE read_infos
 
    !IF polar coordinates, i1first, i1last, and x10size are in radians
    i1first = X1n(1)
-   x1max = i1last
    i2first = X2n(1)
-   x2max = i2last
    i1last  = X1n(nx1)
    i2last  = X2n(nx2)
+   x1max = i1last
+   x2max = i2last
    x10size = i1last-i1first
    x20size = i2last-i2first
    if(reflectmod == -1 .AND. n1first >= i1first) print *,'Reflection about Xmin is active. Change Xmin of the tomographic grid'  
@@ -305,10 +307,12 @@ END SUBROUTINE read_infos
 
    CALL H5Gclose_f(group_id, error)
 
-   IF(cartspher==2) THEN
+   !The limits of the grid are converted only once when several files are processed
+   IF(cartspher==2 .AND. firstfile) THEN
       n1first = n1first*deg2rad ; n1last = n1last*deg2rad
       n3first = n3first*deg2rad ; n3last = n3last*deg2rad
    END IF
+   firstfile = .FALSE.
 
    CALL H5Gopen_f(file_id, "/Particles", group_id, error)
 
