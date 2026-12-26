@@ -128,6 +128,7 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
    - the vectors in `azianis*.h5` do not change: their length is G in GPa, not in %
 
 - `viztomo_input.dat` (2026-12-26): all the input files of `VIZTOMO` and of the cookbooks contain the new lines, `icofact` and the block on the tomography models. They are switched off (0) in the cookbooks, except `icofact` = 1 in `3Dspherical_global`, which therefore no longer writes the PSI file (`psitomomod` = 0)
+   - `VIZTOMO/viztomo_input.dat` is now `VIZTOMO/viztomo_input_default.dat`, as in `D-REX_M`: paths to be set, all flags off and empty grid
 
 Corrections (2026-12-26) in `D_REX_M`, included in the new calculation of the velocity gradient:
    - 2D models: the velocity gradient was wrong in the cells next to the non-periodic boundaries, because the derivatives normal to the boundary were 0 at the boundary nodes

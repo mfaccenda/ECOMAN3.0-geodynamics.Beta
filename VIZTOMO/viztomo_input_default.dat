@@ -2,28 +2,28 @@
 # A) INPUT AND OUTPUT DIRECTORIES/FILES
 
 # cijkl_dir: path to directory where to read Cijkl* files !!! remember to put slash at the end
-/storage2/unipd/faccenda/Poulami/3Dbox/newwholemantle_10Myr_chi0.7/
+/set here the path/
  
 # output_dir: path to directory where to save output files !!! remember to put slash at the end
-/storage2/unipd/faccenda/Poulami/3Dbox/newwholemantle_10Myr_chi0.7/
+/set here the path/
     
- 301  # Tinit: initial number of the source Cijkl*.h5 files to be processed
+   1  # Tinit: initial number of the source Cijkl*.h5 files to be processed
    1  # Tstep: increment number of the source Cijkl*.h5 files to be processed
- 301  # Tend : final number of the source Cijkl*.h5 files to be processed
+   1  # Tend : final number of the source Cijkl*.h5 files to be processed
 
 # B) VISUALIZE PROPERTIES OF LAGRANGIAN AGGREGATES
  
-1  # Lagrangian
+0  # Lagrangian
 
 0.0  # ln_fse_min:: minimum threshold of ln(fse_max/fse_min) to visualize the following properties
 
 0  # uppermantlemod (when active displays only upper mantle aggregates with ln_fse >= ln_fse_min)
-1  # rocktypemod
+0  # rocktypemod
 0  # fse3Dmod (when active, allows for plotting the 3D FSE)          
 0  # fseminmod
-1  # fsemaxmod
+0  # fsemaxmod
 0  # TIaxismod
-1  # vpmaxmod
+0  # vpmaxmod
 0  # dvsmaxmod
 
 # C) SPO: EXTRINSIC ELASTIC ANISOTROPY
@@ -32,29 +32,29 @@
 
 # D) EULERIAN GRIDDING: INTERPOLATE THE AGGREGATES PROPERTIES TO A GRID
  
-1  # Eulerian
+0  # Eulerian
 
 # Axis 1 (X-cart or Long)
-  0.0d0  # n1first: (X,Phi)min
- 8700d3  # n1last : (X,Phi)max
-     41  # nx11: number of nodes  
+    0d0  # n1first: (X,Phi)min
+    0d0  # n1last : (X,Phi)max
+      1  # nx11: number of nodes  
 
 # Axis 2 (Y-cart or Radial)
-    0d3  # n2first: (Y,R)min
- 2900d3  # n2last : (Y,R)max
-     30  # nx21: number of nodes  
+    0d0  # n2first: (Y,R)min
+    0d0  # n2last : (Y,R)max
+      1  # nx21: number of nodes  
 
 # Axis 3 (Z-cart or Colat)
-  0.0d0  # n3first: (Z,Colat)min
- 2900d3  # n3last : (Z,Colat)max
-     15  # nx31: number of nodes  
+    0d0  # n3first: (Z,Colat)min
+    0d0  # n3last : (Z,Colat)max
+      1  # nx31: number of nodes  
 
 # Global models (yinyang = 2): horizontal node spacing / aggregate spacing in D_REX_M (>= 1) of the
 # icosahedral grid. 0 = Yin-Yang grids set with axes 1 and 3, needed for the PSI and specfem3D files
-  1.0d0  # icofact
+    0d0  # icofact
 
-      1  # vpvsmod:      Vp, Vs (1) isotropic or (2) along the cosx1,cosx2,cosx3 direction
-      1  # dvpvsmod:     dVp,dVs with respect to (1) horizontally averaged Vp,Vs or (2) vertical reference profile
+      0  # vpvsmod:      Vp, Vs (1) isotropic or (2) along the cosx1,cosx2,cosx3 direction
+      0  # dvpvsmod:     dVp,dVs with respect to (1) horizontally averaged Vp,Vs or (2) vertical reference profile
       0  # zoeppritzmod: Vp, Vs (1) isotropic or (2) along the cosx1,cosx2,cosx3 direction 
 
     90d0 # cosx1: angle (in degrees) from axis 1 of incoming seismic wave when directionmod active
@@ -64,7 +64,7 @@
        1 # nx1ref: axis 1 node where to take the reference Vp, Vs profile to compute dVp and dVs when dvpvsmod == 2 
        1 # nx3ref: axis 3 node where to take the reference Vp, Vs profile to compute dVp and dVs when dvpvsmod == 2 
 
-      1  # radialmod = Vsh^2/Vsv^2
+      0  # radialmod = Vsh^2/Vsv^2
 
       0  # azimod : azimuthal anisotropy
     0d0  # aziscalex1               
