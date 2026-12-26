@@ -52,6 +52,7 @@
    SUBROUTINE load(loadmode,t,input_dir)
 
    USE comvar
+   USE fegrid
    use omp_lib
    USE hdf5   
 
@@ -66,14 +67,12 @@
    CHARACTER (500) :: filename,str
    CHARACTER (len=*) :: input_dir
    CHARACTER (len(trim(input_dir))) :: str1  
-   DOUBLE PRECISION, DIMENSION(2,2) :: Adummy2,dV2
-   DOUBLE PRECISION, DIMENSION(3,3) :: Adummy,dV
-   DOUBLE PRECISION :: datadb(2),lr,rr,cr,x2y2,x2z2,xx,yyy,zz,Uxx(3)
-   DOUBLE PRECISION :: vxx,vyy,vzz,koef1,koef2,sII,ttime,rem
-   DOUBLE PRECISION :: x1stp2,x2stp2,x3stp2,V1xyz(3),V2xyz(3)
+   DOUBLE PRECISION :: datadb(2),lr,cr,vxx,vzz,koef1,koef2,ttime,rem
+   DOUBLE PRECISION :: h1,h2,h3 !size of the smallest cell next to the node
    DOUBLE PRECISION ,DIMENSION(:), ALLOCATABLE :: V1,V2,V3,Fd0,Tk0,Pa0
    INTEGER(HID_T)  :: file_id !Handles
    INTEGER     ::   error  ! Error flag
+   LOGICAL     ::   found
 
    INTEGER, DIMENSION(1:1) :: dims1D ! to avoid warning (rank mismatch) during compilation
 
@@ -128,6 +127,15 @@
    IF(Tstep > 1) dt0=timesum - timesum0
   
    timesum0 = timesum
+
+   !Finite element grid
+   IF(feactive) THEN
+      CALL fe_load(file_id,loadmode,ptmod,fractdislmod,dt)
+      CALL H5Fclose_f(file_id, error)
+      CALL H5close_f(error)
+      IF(loadmode == 1) RETURN
+      GOTO 10
+   END IF
  
    !Load velocity field
    yy = yinyang
@@ -146,7 +154,9 @@
    IF(ptmod > 0 .AND. loadmode > 0) THEN 
       ALLOCATE(Tk0(nodenum*yy),Pa0(nodenum*yy)) 
       CALL loadsave_double(0,1,file_id,dims1D,H5T_NATIVE_DOUBLE,Tk0,'Nodes/Tk',0)
-      CALL loadsave_double(0,1,file_id,dims1D,H5T_NATIVE_DOUBLE,Pa0,'Nodes/P',0)
+      CALL H5Lexists_f(file_id, 'Nodes/P', found, error)
+      IF(found) CALL loadsave_double(0,1,file_id,dims1D,H5T_NATIVE_DOUBLE,Pa0,'Nodes/P',0)
+      IF(.NOT. found) CALL loadsave_double(0,1,file_id,dims1D,H5T_NATIVE_DOUBLE,Pa0,'Nodes/Pr',0)
    END IF
 
    !Load fraction of deformation accommodated by dislocation creep
@@ -218,195 +228,12 @@
    !Return after loading initial P-T fields only to setup initial rocktype
    IF(loadmode == 1) RETURN
 
-   !Cartesian velocity, needed only for the velocity gradient tensor
-   IF(ALLOCATED(Ux)) DEALLOCATE(Ux)
-   ALLOCATE(Ux(yinyang,3,nx1,nx2,nx3))
-
-!!! Set Ux = Ui for cartesian model grids
-   IF(cartspher == 1) THEN
-
-   !$omp parallel do & 
-   !$omp schedule(static) &
-   !$omp shared(Ux,Ui) &
-   !$omp private(i1,i2,i3) &    
-   !$omp firstprivate(nx1,nx2,nx3)
-   DO i3 = 1, nx3
-      DO i2 = 1, nx2
-         DO i1 = 1, nx1
-         
-            Ux(1,:,i1,i2,i3) = Ui(1,:,i1,i2,i3)
-   
-         END DO
-      END DO
-   END DO
-   !$omp end parallel do
-
+   IF(basicstag == 2 .AND. cartspher == 2) THEN
+      print *,'Staggered grid not available yet for spherical coordinates' ; stop
    END IF
-!!! End Set Ux = Ui for cartesian model grids
 
 !!! 2D model
    IF(dimensions == 2) THEN
-
-!!! Convert velocities from polar to cartesian coordinate system
-   IF(cartspher == 2) THEN
-
-   !$omp parallel do & 
-   !$omp schedule(static) &
-   !$omp shared(Ui,Ux) &
-   !$omp private(i1,i2,Adummy2) &    
-   !$omp firstprivate(nx1,nx2,X1)
-   DO i2 = 1, nx2
-      DO i1 = 1, nx1
-             
-
-         Adummy2 = 0d0
-         
-         !Matrix for converting velocities (m/s) from polar to cartesian
-         !coordinate system. 
-         !|Vx| = | -sin(Phi)  cos(Phi)| |VPhi|
-         !|Vy| = |  cos(Phi)  sin(Phi)| |VR  |
-         Adummy2(1,1) =-sin(X1(i1))
-         Adummy2(1,2) = cos(X1(i1))
-
-         Adummy2(2,1) = cos(X1(i1))
-         Adummy2(2,2) = sin(X1(i1))
-                
-         Ux(1,1:2,i1,i2,1) = MATMUL(Adummy2,Ui(1,1:2,i1,i2,1))
-
-      END DO
-   END DO
-   !$omp end parallel do
-
-   END IF
-!!! End Convert velocities from polar to cartesian coordinate system
-
-!!! Compute velocity gradient tensor Dij
-   IF(loadmode > 0) THEN
-
-!!! Reset velocity gradient tensor
-   !$omp parallel do & 
-   !$omp schedule(static) &
-   !$omp shared(Dij) &
-   !$omp private(i1,i2) &    
-   !$omp firstprivate(nx1,nx2)
-   DO i2 = 1, nx2
-      DO i1 = 1, nx1
-         
-            Dij(1,:,:,i1,i2,1) = 0d0
-   
-      END DO
-   END DO
-   !$omp end parallel do
-
-
-   !$omp parallel do & 
-   !$omp schedule(static) &
-   !$omp shared(V1,V2,Ui,Dij) &
-   !$omp private(i1,i2,dV2,Adummy2) &    
-   !$omp firstprivate(nx1,nx2,X1,X2,x1periodic,x2periodic,basicstag,cartspher,texmod)
-   DO i2 = 1, nx2
-      DO i1 = 1, nx1
-             
-            dV2 = 0d0
-
-            !Staggered grid  
-            IF(basicstag == 2) THEN
-
-               IF(cartspher == 2) THEN; print *,'Staggered grid not available yet for spherical coordinates'; stop; END IF
-
-               !dVi/dx
-               IF (i1 .LT. nx1) THEN
-                  !At (+xstp/2,+ystp/2)
-                  IF (i2 < nx2) Dij(1,1,1,i1+1,i2+1,1) = (Ui(1,1,i1+1,i2,1)-Ui(1,1,i1,i2,1))/(X1(i1+1)-X1(i1))
-                  !At (0,0)
-                  IF (i1 > 1) Dij(1,2,1,i1,i2,1) = (Ui(1,2,i1,i2,1)-Ui(1,2,i1-1,i2,1))/(X1(i1+1)-X1(i1-1))*2d0
-                  IF (x1periodic > 0 .AND. i1 == 1) THEN
-                     Dij(1,2,1,i1,i2,1) = (Ui(1,2,i1,i2,1)-Ui(1,2,nx1-1,i2,1))/(X1(i1+1)-X1(i1)+X1(nx1)-X1(nx1-1))*2d0
-                  END IF
-               END IF
-
-               !dVi/dy
-               IF (i2 .LT. nx2) THEN
-                  !At (0,0)
-                  IF (i2 > 1) Dij(1,1,2,i1,i2,1) = (Ui(1,1,i1,i2,1)-Ui(1,1,i1,i2-1,1))/(X2(i2+1)-X2(i2-1))*2d0
-                  !At (+xstp/2,+ystp/2)
-                  IF (i1 < nx1) Dij(1,2,2,i1+1,i2+1,1) = (Ui(1,2,i1,i2+1,1)-Ui(1,2,i1,i2,1))/(X2(i2+1)-X2(i2))
-               END IF
-
-            !Non-staggered grid
-            ELSE
-
-                !dVx in polar coordinates
-                !dVx/dPhi
-                IF(i1 > 1 .AND. i1 < nx1) THEN
-                   dV2(1,1) = ((Ux(1,1,i1+1,i2,1)-Ux(1,1,i1  ,i2,1))/(X1(i1+1)-X1(i1  )) +&
-                   &           (Ux(1,1,i1  ,i2,1)-Ux(1,1,i1-1,i2,1))/(X1(i1  )-X1(i1-1)))/2
-                ENDIF
-                IF(x1periodic > 0 .AND. (i1 == 1 .OR. i1 == nx1)) THEN
-                   dV2(1,1) = ((Ux(1,1,2,i2,1)-Ux(1,1,1,i2,1))/(X1(2)-X1(1)) +            &
-                   &           (Ux(1,1,nx1,i2,1)-Ux(1,1,nx1-1,i2,1))/(X1(nx1)-X1(nx1-1)))/2
-                ENDIF
-                !dVx/dR    
-                IF (i2 > 1 .AND. i2 < nx2) THEN
-                   dV2(1,2) = ((Ux(1,1,i1,i2+1,1)-Ux(1,1,i1,i2  ,1))/(X2(i2+1)-X2(i2  )) +&
-                   &           (Ux(1,1,i1,i2  ,1)-Ux(1,1,i1,i2-1,1))/(X2(i2  )-X2(i2-1)))/2
-                ENDIF
-                IF(x2periodic > 0 .AND. (i2 == 1 .OR. i2 == nx2)) THEN
-                   dV2(1,2) = ((Ux(1,1,i1,2,1)-Ux(1,1,i1,1,1))/(X2(2)-X2(1)) +            &
-                   &           (Ux(1,1,i1,nx2,1)-Ux(1,1,i1,nx2-1,1))/(X2(nx2)-X2(nx2-1)))/2
-                ENDIF
-                !dVy in polar coordinates
-                !dVy/dPhi  
-                IF(i1 > 1 .AND. i1 < nx1) THEN
-                   dV2(2,1) = ((Ux(1,2,i1+1,i2,1)-Ux(1,2,i1  ,i2,1))/(X1(i1+1)-X1(i1  )) +&
-                   &           (Ux(1,2,i1  ,i2,1)-Ux(1,2,i1-1,i2,1))/(X1(i1  )-X1(i1-1)))/2
-                ENDIF
-                IF(x1periodic > 0 .AND. (i1 == 1 .OR. i1 == nx1)) THEN
-                   dV2(2,1) = ((Ux(1,2,2,i2,1)-Ux(1,2,1,i2,1))/(X1(2)-X1(1)) +            &
-                   &           (Ux(1,2,nx1,i2,1)-Ux(1,2,nx1-1,i2,1))/(X1(nx1)-X1(nx1-1)))/2
-                ENDIF
-                !dVy/dR    
-                IF (i2 > 1 .AND. i2 < nx2) THEN
-                   dV2(2,2) = ((Ux(1,2,i1,i2+1,1)-Ux(1,2,i1,i2  ,1))/(X2(i2+1)-X2(i2  )) +&
-                   &           (Ux(1,2,i1,i2  ,1)-Ux(1,2,i1,i2-1,1))/(X2(i2  )-X2(i2-1)))/2
-                ENDIF
-                IF(x2periodic > 0 .AND. (i2 == 1 .OR. i2 == nx2)) THEN
-                   dV2(2,2) = ((Ux(1,2,i1,2,1)-Ux(1,2,i1,1,1))/(X2(2)-X2(1)) +            &
-                   &           (Ux(1,2,i1,nx2,1)-Ux(1,2,i1,nx2-1,1))/(X2(nx2)-X2(nx2-1)))/2
-                ENDIF
-                !Incompressibility
-                IF(texmod > 0) dV2(2,2) = -dV2(1,1)
-                IF(cartspher == 1) Dij(1,1:2,1:2,i1,i2,1) = dV2
-      
-                !Now in cartesian coordinates
-                IF(cartspher == 2) THEN
-
-                   Adummy2 = 0d0
-
-                   !Matrix for converting derivatives from polar to cartesian
-                   !coordinate system. For example, for Vx:
-                   !dVx/dx = dVx/dPhi*dPhi/dx + dVx/dR*dR/dx
-                   !dVx/dy = dVx/dPhi*dPhi/dy + dVx/dR*dR/dy
-                   !|dPhi/dx dPhi/dy | =  |-sin(Phi)/R  cos(Phi)/R|
-                   !|  dR/dx   dR/dy | =  | cos(Phi)    sin(Phi)  |
-                   Adummy2(1,1) =-sin(X1(i1))/X2(i2) 
-                   Adummy2(1,2) = cos(X1(i1))/X2(i2) 
-
-                   Adummy2(2,1) = cos(X1(i1))
-                   Adummy2(2,2) = sin(X1(i1))
-
-                   Dij(1,1:2,1:2,i1,i2,1) = MATMUL(dV2,Adummy2)
-            
-                END IF
-
-            END IF
-
-      END DO
-   END DO
-   !$omp end parallel do
-
-   END IF
-!!! End Compute velocity gradient tensor Dij
 
 !!! Convert Vlong from m/s to rad/s for advection
    IF(cartspher == 2) THEN
@@ -424,9 +251,11 @@
 !!! Check advection timestep 
    dt = 1d30
    DO i2 = 1, nx2    
+      h2 = MIN(dX2(MAX(i2-1,1)),dX2(MIN(i2,nx2-1)))
       DO i1 = 1, nx1   
-         if(Ui(1,1,i1,i2,1)/= 0 .AND. dt > ABS(x1stp/2/Ui(1,1,i1,i2,1))) dt = ABS(x1stp/2/Ui(1,1,i1,i2,1)) 
-         if(Ui(1,2,i1,i2,1)/= 0 .AND. dt > ABS(x2stp/2/Ui(1,2,i1,i2,1))) dt = ABS(x2stp/2/Ui(1,2,i1,i2,1)) 
+         h1 = MIN(dX1(MAX(i1-1,1)),dX1(MIN(i1,nx1-1)))
+         if(Ui(1,1,i1,i2,1)/= 0 .AND. dt > ABS(h1/2/Ui(1,1,i1,i2,1))) dt = ABS(h1/2/Ui(1,1,i1,i2,1)) 
+         if(Ui(1,2,i1,i2,1)/= 0 .AND. dt > ABS(h2/2/Ui(1,2,i1,i2,1))) dt = ABS(h2/2/Ui(1,2,i1,i2,1)) 
       END DO
    END DO
 !!! End Check advection timestep 
@@ -437,377 +266,6 @@
 
 !!! 3D model
    IF(dimensions == 3) THEN
-
-   IF(cartspher == 2) THEN
-
-   DO yy = 1, yinyang
-
-!!! If needed, convert Vcolat and Vphi of Yang grid to Yin grid coordinate system    
-   if(1==0 .AND. yy == 2) then
-
-   !$omp parallel do & 
-   !$omp schedule(static) &
-   !$omp shared(Ui) &
-   !$omp private(i1,i2,i3,lr,cr,vxx,vzz,koef1,koef2) &    
-   !$omp firstprivate(nx1,nx2,nx3,X1,X3,yy)
-   DO i3 = 1, nx3    
-      DO i2 = 1, nx2    
-         DO i1 = 1, nx1   
-            CALL yin2yang(X1(i1),X3(i3),lr,cr)
-            koef1 = -sin(X1(i1))*sin(lr)
-            koef2 =  cos(X1(i1))/sin(cr)
-            vxx = Ui(yy,1,i1,i2,i3)
-            vzz = Ui(yy,3,i1,i2,i3)
-            Ui(yy,1,i1,i2,i3) = koef1*vxx + koef2*vzz
-            Ui(yy,3,i1,i2,i3) = koef1*vzz - koef2*vxx
-         END DO
-      END DO
-   END DO
-   !$omp end parallel do
-
-   end if
-!!! End If needed, convert Vcolat and Vphi of Yang grid to Yin grid coordinate system    
-
-!!! Convert velocities from spherical to global Cartesian coordinates
-   !$omp parallel do & 
-   !$omp schedule(static) &
-   !$omp shared(X1,X3,Ui,Ux) &
-   !$omp private(i1,i2,i3,lr,cr,Adummy) &    
-   !$omp firstprivate(nx1,nx2,nx3,yy)
-   DO i3 = 1, nx3    
-      DO i2 = 1, nx2    
-         DO i1 = 1, nx1   
-
-         !Matrix for converting velocities (m/s) from spherical to cartesian
-         !coordinate system. 
-         !|Vx| |-sin(Phi) sin(Theta)cos(Phi) cos(Theta)cos(Phi)| | Vphi |
-         !|Vy|=| cos(Phi) sin(Theta)sin(Phi) cos(Theta)sin(Phi)|*|  VR  |
-         !|Vz| |        0         cos(Theta)        -sin(Theta)| |Vtheta|
-         IF(yy == 1) THEN
-            lr = X1(i1)
-            cr = X3(i3)
-         ELSE
-            CALL yin2yang(X1(i1),X3(i3),lr,cr)
-         END IF
-
-         Adummy(1,1) =-sin(lr)    
-         Adummy(2,1) = cos(lr)    
-         Adummy(3,1) = 0d0
-
-         Adummy(1,2) = sin(cr)*cos(lr)
-         Adummy(2,2) = sin(cr)*sin(lr)
-         Adummy(3,2) = cos(cr)
-
-         Adummy(1,3) = cos(cr)*cos(lr)
-         Adummy(2,3) = cos(cr)*sin(lr)
-         Adummy(3,3) =-sin(cr)
-
-         Ux(yy,:,i1,i2,i3) = MATMUL(Adummy,Ui(yy,:,i1,i2,i3))
-
-         END DO
-      END DO
-   END DO
-   !$omp end parallel do
-
-   END DO
-!!! End Convert velocities from spherical to global Cartesian coordinates
-
-   END IF
-
-!!! Compute velocity gradient tensor Dij
-   IF(loadmode > 0) THEN
-
-!!! Reset velocity gradient tensor
-   DO yy = 1, yinyang
-
-   !$omp parallel do & 
-   !$omp schedule(static) &
-   !$omp shared(Dij) &
-   !$omp private(i1,i2,i3) &    
-   !$omp firstprivate(nx1,nx2,nx3,yy)
-   DO i3 = 1, nx3
-      DO i2 = 1, nx2
-         DO i1 = 1, nx1
-         
-            Dij(yy,:,:,i1,i2,i3) = 0d0
-   
-         END DO
-      END DO
-   END DO
-   !$omp end parallel do
-
-   END DO
-
-
-   x1stp2 = x1stp*2.0
-   x2stp2 = x2stp*2.0
-   x3stp2 = x3stp*2.0
-
-   DO yy = 1, yinyang
-
-   !!$omp parallel do & 
-   !!$omp schedule(static) &
-   !!$omp shared(X1,X2,X3,Ux,Dij) &
-   !!$omp private(i1,i2,i3,dV,Adummy,V1xyz,V2xyz,lr,cr,rr,xx,yyy,zz,x2z2) &    
-   !!$omp firstprivate(nx1,nx2,nx3,yy,x1stp,x2stp,x3stp,x1stp2,x2stp2,x3stp2) &
-   !!$omp firstprivate(x1periodic,x2periodic,x3periodic,yinyang,basicstag,cartspher,texmod)
-   DO i3 = 1, nx3    
-      DO i2 = 1, nx2    
-         DO i1 = 1, nx1   
-             
-            !Staggered grid  
-            IF(basicstag == 2) THEN
-
-               IF(cartspher == 2) THEN; print *,'Staggered grid not available yet for spherical coordinates'; stop; END IF
-
-               !At (+xstp/2,+ystp/2,+zstp/2)
-               IF (i1 < nx1 .AND. i2 < nx2 .AND. i3 < nx3) THEN 
-                  !dVx/dx
-                  Dij(yy,1,1,i1+1,i2+1,i3+1) = (Ux(yy,1,i1+1,i2,i3)-Ux(yy,1,i1,i2,i3))/(X1(i1+1)-X1(i1))
-                  !dVy/dy
-                  Dij(yy,2,2,i1+1,i2+1,i3+1) = (Ux(yy,2,i1,i2+1,i3)-Ux(yy,2,i1,i2,i3))/(X2(i2+1)-X2(i2))
-                  !dVz/dz
-                  Dij(yy,3,3,i1+1,i2+1,i3+1) = (Ux(yy,3,i1,i2,i3+1)-Ux(yy,3,i1,i2,i3))/(X3(i3+1)-X3(i3))
-                  !!! Incompressibility           
-                  !Dij(3,3,i1+1,i2+1,i3+1) = -Dij(1,1,i1+1,i2+1,i3+1)-Dij(2,2,i1+1,i2+1,i3+1)
-               END IF
-
-               !dVy/dx
-               !At (0,0,+zstp/2)
-               IF (x1periodic > 0 .and. yinyang == 1 .and. i1 == 1 .and. i3 < nx3) THEN
-                  Dij(yy,2,1,i1,i2,i3) = (Ux(yy,2,1,i2,i3)-Ux(yy,2,nx1-1,i2,i3))/(X1(i1+1)-X1(i1)+X1(nx1)-X1(nx1-1))*2d0
-                  Dij(yy,2,1,nx1,i2,i3) = Dij(yy,2,1,i1,i2,i3)
-               ELSE 
-                  IF (i1 > 1 .AND. i1 < nx1 .AND. i3 < nx3) THEN
-                     Dij(yy,2,1,i1,i2,i3) = (Ux(yy,2,i1,i2,i3)-Ux(yy,2,i1-1,i2,i3))/(X1(i1+1)-X1(i1-1))*2d0
-                  END IF
-               END IF
-               !dVz/dx
-               !At (0,+ystp/2,0)
-               IF (x1periodic > 0 .and. yinyang == 1 .and. i1 == 1 .and. i2 < nx2) THEN
-                  Dij(yy,3,1,i1,i2,i3) = (Ux(yy,3,1,i2,i3)-Ux(yy,3,nx1-1,i2,i3))/(X1(i1+1)-X1(i1)+X1(nx1)-X1(nx1-1))*2d0
-                  Dij(yy,3,1,nx1,i2,i3) = Dij(yy,3,1,i1,i2,i3)
-               ELSE 
-                  IF (i1 > 1 .AND. i1 < nx1 .AND. i2 < nx2) THEN
-                     Dij(yy,3,1,i1,i2,i3) = (Ux(yy,3,i1,i2,i3)-Ux(yy,3,i1-1,i2,i3))/(X1(i1+1)-X1(i1-1))*2d0
-                  END IF
-               END IF
-
-               !dVx/dy
-               !At (0,0,+zstp/2)
-               IF (x2periodic > 0 .and. i2 == 1 .and. i3 < nx3) THEN
-                  Dij(yy,1,2,i1,i2,i3) = (Ux(yy,1,i1,1,i3)-Ux(yy,1,i1,nx2-1,i3))/(X2(i2+1)-X2(i2)+X2(nx2)-X2(nx2-1))*2d0
-                  Dij(yy,1,2,i1,nx2,i3) = Dij(yy,1,2,i1,i2,i3)
-               ELSE 
-                  IF (i2 > 1 .AND. i2 < nx2 .AND. i3 < nx3) THEN
-                     Dij(yy,1,2,i1,i2,i3) = (Ux(yy,1,i1,i2,i3)-Ux(yy,1,i1,i2-1,i3))/(X2(i2+1)-X2(i2-1))*2d0
-                  END IF
-               END IF
-    
-               !dVz/dy
-               !At (+xstp/2,0,0)
-               IF (x2periodic > 0 .and. i2 == 1 .and. i1 < nx1) THEN
-                  Dij(yy,3,2,i1,i2,i3) = (Ux(yy,3,i1,1,i3)-Ux(yy,3,i1,nx2-1,i3))/(X2(i2+1)-X2(i2)+X2(nx2)-X2(nx2-1))*2d0
-                  Dij(yy,3,2,i1,nx2,i3) = Dij(yy,3,2,i1,i2,i3)
-               ELSE 
-                  IF (i2 > 1 .AND. i2 < nx2 .AND. i1 < nx1) THEN
-                     Dij(yy,3,2,i1,i2,i3) = (Ux(yy,3,i1,i2,i3)-Ux(yy,3,i1,i2-1,i3))/(X2(i2+1)-X2(i2-1))*2d0
-                  END IF
-               END IF
-
-               !dVx/dz
-               !At (0,+ystp/2,0)
-               IF (x3periodic > 0 .and. yinyang == 1 .and. i3 == 1 .and. i2 < nx2) THEN
-                  Dij(yy,1,3,i1,i2,i3) = (Ux(yy,1,i1,i2,1)-Ux(yy,1,i1,i2,nx3-1))/(X3(i3+1)-X3(i3)+X3(nx3)-X3(nx3-1))*2d0
-                  Dij(yy,1,3,i1,i2,nx3) = Dij(yy,1,3,i1,i2,i3)
-               ELSE 
-                  IF (i3 > 1 .AND. i3 < nx3 .AND. i2 < nx2) THEN
-                     Dij(yy,1,3,i1,i2,i3) = (Ux(yy,1,i1,i2,i3)-Ux(yy,1,i1,i2,i3-1))/(X3(i3+1)-X3(i3-1))*2d0
-                  END IF
-               END IF
-
-               !dVy/dz
-               !At (+xstp/2,0,0)
-               IF (x3periodic > 0 .and. yinyang == 1 .and. i3 == 1 .and. i1 < nx1) THEN
-                  Dij(yy,2,3,i1,i2,i3) = (Ux(yy,2,i1,i2,1)-Ux(yy,2,i1,i2,nx3-1))/(X3(i3+1)-X3(i3)+X3(nx3)-X3(nx3-1))*2d0
-                  Dij(yy,2,3,i1,i2,nx3) = Dij(yy,2,3,i1,i2,i3)
-               ELSE 
-                  IF (i3 > 1 .AND. i3 < nx3 .AND. i1 .LT. nx1) THEN
-                     Dij(yy,2,3,i1,i2,i3) = (Ux(yy,2,i1,i2,i3)-Ux(yy,2,i1,i2,i3-1))/(X3(i3+1)-X3(i3-1))*2d0
-                  END IF
-               END IF
-
-
-            !Non-staggered grid
-            ELSE
-
-                dV = 0d0     
-       
-                !dVi/dPhi   
-                V1xyz = 0d0 ; V2xyz = 0d0
-                IF(i1 > 1 .AND. i1 < nx1) THEN
-                   V1xyz = Ux(yy,:,i1-1,i2,i3)
-                   V2xyz = Ux(yy,:,i1+1,i2,i3)
-                END IF
-                IF(yinyang == 2 .AND. i1 == 1) THEN
-                   CALL interpUx(X1(i1)-x1stp,i2,X3(i3),yy,V1xyz)
-                   V2xyz = Ux(yy,:,2,i2,i3)
-                END IF
-                IF(yinyang == 2 .AND. i1 == nx1) THEN
-                   V1xyz = Ux(yy,:,nx1-1,i2,i3)
-                   CALL interpUx(X1(i1)+x1stp,i2,X3(i3),yy,V2xyz)
-                END IF
-                IF(cartspher == 1 .AND. x1periodic > 0 .AND. (i1 == 1 .OR. i1 == nx1)) THEN
-                   V1xyz = Ux(yy,:,nx1-1,i2,i3)
-                   V2xyz = Ux(yy,:,2    ,i2,i3)
-                END IF
-
-                !dVx/dPhi  
-                dV(1,1) = (V2xyz(1) - V1xyz(1))/x1stp2
-                !dVy/dPhi  
-                dV(2,1) = (V2xyz(2) - V1xyz(2))/x1stp2
-                !dVz/dPhi  
-                dV(3,1) = (V2xyz(3) - V1xyz(3))/x1stp2
-
-
-                !dVi/dR   
-                V1xyz = 0d0 ; V2xyz = 0d0
-                IF(i2 > 1 .AND. i2 < nx2) THEN
-                   V1xyz = Ux(yy,:,i1,i2-1,i3)
-                   V2xyz = Ux(yy,:,i1,i2+1,i3)
-                END IF
-                IF(cartspher == 1 .AND. x2periodic > 0 .AND. (i2 == 1 .OR. i2 == nx2)) THEN
-                   V1xyz = Ux(yy,:,i1,nx2-1,i3)
-                   V2xyz = Ux(yy,:,i1,2    ,i3)
-                END IF
-
-                !dVx/dR    
-                dV(1,2) = (V2xyz(1) - V1xyz(1))/x2stp2
-                !dVy/dR    
-                dV(2,2) = (V2xyz(2) - V1xyz(2))/x2stp2
-                !dVz/dR    
-                dV(3,2) = (V2xyz(3) - V1xyz(3))/x2stp2
-
-
-
-                !dVi/dTheta
-                V1xyz = 0d0 ; V2xyz = 0d0
-                IF(i3 > 1 .AND. i3 < nx3) THEN
-                   V1xyz = Ux(yy,:,i1,i2,i3-1)
-                   V2xyz = Ux(yy,:,i1,i2,i3+1)
-                END IF
-                IF(yinyang == 2 .AND. i3 == 1) THEN
-                   CALL interpUx(X1(i1),i2,X3(i3)-x3stp,yy,V1xyz)
-                   V2xyz = Ux(yy,:,i1,i2,2)
-                END IF
-                IF(yinyang == 2 .AND. i3 == nx3) THEN
-                   V1xyz = Ux(yy,:,i1,i2,nx3-1)
-                   CALL interpUx(X1(i1),i2,X3(i3)+x3stp,yy,V2xyz)
-                END IF
-                IF(cartspher == 1 .AND. x3periodic > 0 .AND. (i3 == 1 .OR. i3 == nx3)) THEN
-                   V1xyz = Ux(yy,:,i1,i2,nx3-1)
-                   V2xyz = Ux(yy,:,i1,i2,2    )
-                END IF
-
-                !dVx/dTheta
-                dV(1,3) = (V2xyz(1) - V1xyz(1))/x3stp2
-                !dVy/dTheta
-                dV(2,3) = (V2xyz(2) - V1xyz(2))/x3stp2
-                !dVz/dTheta
-                dV(3,3) = (V2xyz(3) - V1xyz(3))/x3stp2
-
-
-                IF(cartspher == 1) THEN
-
-                   Dij(yy,:,:,i1,i2,i3) = dV
-      
-                !Now in cartesian coordinates
-                ELSE
-
-                   !Yin grid
-                   IF(yy == 1) THEN
-
-                      !Matrix for converting derivatives from spherical to cartesian
-                      !coordinate system. For example, for Vx:
-                      !dVx/dx = dVx/dPhi*dPhi/dx + dVx/dR*dR/dx + dVx/dTheta*dTheta/dx
-                      !dVx/dy = dVx/dPhi*dPhi/dy + dVx/dR*dR/dy + dVx/dTheta*dTheta/dy
-                      !dVx/dz = dVx/dPhi*dPhi/dz + dVx/dR*dR/dz + dVx/dTheta*dTheta/dz
-                      !|  dPhi/dx   dPhi/dy   dPhi/dz| = |-sin(Phi)/sin(Theta)/R  cos(Phi)/sin(Theta)/R            0|
-                      !|    dR/dx     dR/dy     dR/dz|   |   sin(Theta)cos(Phi)     sin(Theta)sin(Phi)    cos(Theta)|
-                      !|dTheta/dx dTheta/dy dTheta/dz|   | cos(Theta)cos(Phi)/R   cos(Theta)sin(Phi)/R -sin(Theta)/R|
-                   
-                      !Matrix in spherical coordinates
-                      Adummy(1,1) =-sin(X1(i1))/sin(X3(i3))/X2(i2) 
-                      Adummy(1,2) = cos(X1(i1))/sin(X3(i3))/X2(i2) 
-                      Adummy(1,3) = 0d0                 
-
-                      Adummy(2,1) = sin(X3(i3))*cos(X1(i1))
-                      Adummy(2,2) = sin(X3(i3))*sin(X1(i1))
-                      Adummy(2,3) = cos(X3(i3))
-
-                      Adummy(3,1) = cos(X3(i3))*cos(X1(i1))/X2(i2) 
-                      Adummy(3,2) = cos(X3(i3))*sin(X1(i1))/X2(i2) 
-                      Adummy(3,3) =-sin(X3(i3))/X2(i2) 
-
-                   !Yang grid
-                   ELSE
-                
-                      !Matrix for converting derivatives from spherical to cartesian
-                      !coordinate system. For example, for Vx:
-                      !dVx_e/dx_e = dVx_e/dPhi_n*dPhi_n/dx_e + dVx_e/dR_n*dR_n/dx_e + dVx_e/dTheta_n*dTheta_n/dx_e
-                      !dVx_e/dy_e = dVx_e/dPhi_n*dPhi_n/dy_e + dVx_e/dR_n*dR_n/dy_e + dVx_e/dTheta_n*dTheta_n/dy_e
-                      !dVx_e/dz_e = dVx_e/dPhi_n*dPhi_n/dz_e + dVx_e/dR_n*dR_n/dz_e + dVx_e/dTheta_n*dTheta_n/dz_e
-
-                      !Matrix in cartesian coordinates
-                      CALL yin2yang(X1(i1),X3(i3),lr,cr)
-                      rr = X2(i2)
-                      xx = rr*sin(cr)*cos(lr)
-                      yyy= rr*sin(cr)*sin(lr)
-                      zz = rr*cos(cr)
-                      x2z2 = (xx**2.0 + zz**2.0)**0.5
-                      !dPhi_n/di_e
-                      Adummy(1,1) = zz/(x2z2**2.0)
-                      Adummy(1,2) = 0d0
-                      Adummy(1,3) =-xx/(x2z2**2.0)
-
-                      !dR_n/di_e
-                      Adummy(2,1) = xx/rr
-                      Adummy(2,2) = yyy/rr
-                      Adummy(2,3) = zz/rr
-
-                      !dTheta_n/di_e
-                      Adummy(3,1) = xx*yyy/((rr**2.0)*x2z2)
-                      Adummy(3,2) =-x2z2/(rr**2.0)                    
-                      Adummy(3,3) = zz*yyy/((rr**2.0)*x2z2)
-
-                   END IF
-
-                   Dij(yy,:,:,i1,i2,i3) = MATMUL(dV,Adummy)
-            
-                   IF(isnan(Dij(yy,1,1,i1,i2,i3))) THEN
-                      print *,'Dij is NaN'
-                      print *,yy,i1,i2,i3
-                      print *,Dij(yy,:,:,i1,i2,i3)
-                      print *,dV
-                      print *,Adummy
-                   END IF
-
-                END IF
-
-                !Incompressibility
-                IF(texmod > 0) Dij(yy,3,3,i1,i2,i3) = -Dij(yy,1,1,i1,i2,i3)-Dij(yy,2,2,i1,i2,i3)
-
-            END IF
-
-         END DO
-      END DO
-   END DO
-   !!$omp end parallel do
-
-   END DO
-
-   END IF
-!!! End computing velocity gradient tensor Dij
 
    IF(cartspher == 2) THEN
 
@@ -870,11 +328,14 @@
    
    DO yy = 1, yinyang
       DO i3 = 1, nx3    
+         h3 = MIN(dX3(MAX(i3-1,1)),dX3(MIN(i3,nx3-1)))
          DO i2 = 1, nx2    
+            h2 = MIN(dX2(MAX(i2-1,1)),dX2(MIN(i2,nx2-1)))
             DO i1 = 1, nx1   
-               if(Ui(yy,1,i1,i2,i3)/= 0 .AND. dt > ABS(x1stp/2/Ui(yy,1,i1,i2,i3))) dt = ABS(x1stp/2/Ui(yy,1,i1,i2,i3)) 
-               if(Ui(yy,2,i1,i2,i3)/= 0 .AND. dt > ABS(x2stp/2/Ui(yy,2,i1,i2,i3))) dt = ABS(x2stp/2/Ui(yy,2,i1,i2,i3)) 
-               if(Ui(yy,3,i1,i2,i3)/= 0 .AND. dt > ABS(x3stp/2/Ui(yy,3,i1,i2,i3))) dt = ABS(x3stp/2/Ui(yy,3,i1,i2,i3)) 
+               h1 = MIN(dX1(MAX(i1-1,1)),dX1(MIN(i1,nx1-1)))
+               if(Ui(yy,1,i1,i2,i3)/= 0 .AND. dt > ABS(h1/2/Ui(yy,1,i1,i2,i3))) dt = ABS(h1/2/Ui(yy,1,i1,i2,i3)) 
+               if(Ui(yy,2,i1,i2,i3)/= 0 .AND. dt > ABS(h2/2/Ui(yy,2,i1,i2,i3))) dt = ABS(h2/2/Ui(yy,2,i1,i2,i3)) 
+               if(Ui(yy,3,i1,i2,i3)/= 0 .AND. dt > ABS(h3/2/Ui(yy,3,i1,i2,i3))) dt = ABS(h3/2/Ui(yy,3,i1,i2,i3)) 
             END DO
          END DO
       END DO
@@ -884,11 +345,9 @@
    END IF
 !!! END 3D model
 
-   DEALLOCATE(Ux)
-
 !!! Compute true timestep and number of cycles for the current velocity field
 
-   IF(Tinit <  Tend) ttime = dt0     
+10 IF(Tinit <  Tend) ttime = dt0     
    IF(Tinit == Tend) ttime = timemax
 
    numdt = FLOOR(ttime/dt)
@@ -910,6 +369,113 @@
    RETURN
 
    END SUBROUTINE load
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! subroutine load_grid, coordinates of the nodes of the Eulerian grid    !!!
+!!! The datasets Nodes/gx, gy, gz (or Grid/X1, X2, X3) are used only if    !!!
+!!! the spacing is variable                                                !!!
+!!! Only their relative spacing is used: units and origin can differ from  !!!
+!!! those of the input file, which defines the limits of the grid          !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE load_grid(t,input_dir)
+
+   USE comvar
+   USE fegrid
+   USE hdf5
+
+   IMPLICIT NONE
+
+   !M3E!!!!!!!!!!!!
+   include 'mpif.h'
+   !M3E!!!!!!!!!!!!
+
+   INTEGER, INTENT(IN) :: t
+   CHARACTER (len=*), INTENT(IN) :: input_dir
+   CHARACTER (5) :: dt_str5
+   INTEGER(HID_T) :: file_id
+   INTEGER :: error,errMPI,rankMPI
+
+   call MPI_COMM_RANK(MPI_COMM_WORLD,rankMPI,errMPI)
+
+   write(dt_str5,'(i5.5)') t
+
+   CALL H5open_f (error)
+   CALL H5Fopen_f(trim(input_dir)//'vtp'//dt_str5//'.h5', H5F_ACC_RDONLY_F, file_id, error)
+
+   CALL load_axis('gx','X1',nx1,x1min,x1max,x1stp,X1,dX1)
+   CALL load_axis('gy','X2',nx2,x2min,x2max,x2stp,X2,dX2)
+   IF(dimensions == 3) CALL load_axis('gz','X3',nx3,x3min,x3max,x3stp,X3,dX3)
+
+   CALL H5Fclose_f(file_id, error)
+   CALL H5close_f(error)
+
+   !Finite element grid (see fegrid.f90)
+   IF(dimensions == 3 .AND. cartspher == 2) CALL fe_init(trim(input_dir)//'vtp'//dt_str5//'.h5',rankMPI+1)
+
+   CONTAINS
+
+      SUBROUTINE load_axis(name1,name2,nx,xmin,xmax,xstp,X,dX)
+
+      CHARACTER (len=2), INTENT(IN) :: name1,name2
+      INTEGER, INTENT(IN) :: nx
+      DOUBLE PRECISION, INTENT(IN) :: xmin,xmax,xstp
+      DOUBLE PRECISION, INTENT(INOUT) :: X(nx),dX(nx-1)
+
+      INTEGER :: i
+      INTEGER(HID_T) :: dataset_id,dataspace_id
+      INTEGER(HSIZE_T) :: npoints
+      INTEGER, DIMENSION(1:1) :: dims1D
+      DOUBLE PRECISION :: g(nx)
+      CHARACTER (len=8) :: path
+      LOGICAL :: found
+
+      path = 'Nodes/'//name1
+      CALL H5Lexists_f(file_id, path, found, error)
+      IF(.NOT. found) THEN
+         path = 'Grid/'//name2
+         CALL H5Lexists_f(file_id, 'Grid', found, error)
+         IF(found) CALL H5Lexists_f(file_id, trim(path), found, error)
+      END IF
+      IF(.NOT. found) RETURN
+
+      CALL H5Dopen_f(file_id, trim(path), dataset_id, error)
+      CALL H5Dget_space_f(dataset_id, dataspace_id, error)
+      CALL H5Sget_simple_extent_npoints_f(dataspace_id, npoints, error)
+      CALL H5Sclose_f(dataspace_id, error)
+      CALL H5Dclose_f(dataset_id, error)
+      IF(npoints /= nx) RETURN
+
+      dims1D = nx
+      CALL loadsave_double(0,1,file_id,dims1D,H5T_NATIVE_DOUBLE,g,trim(path),0)
+
+      !Limits of the input file
+      g = xmin + (g-g(1))/(g(nx)-g(1))*(xmax-xmin)
+
+      !Regular grid
+      IF(MAXVAL(ABS(g-X)) < 1d-3*xstp) RETURN
+
+      DO i = 1, nx-1
+         IF(.NOT. (g(i+1) > g(i))) THEN
+            print *,'Coordinates of the nodes not in increasing order in ',path ; stop
+         END IF
+      END DO
+
+      X = g
+      X(1) = xmin ; X(nx) = xmax
+      dX = X(2:nx) - X(1:nx-1)
+
+      !Maximum displacement in 2 bytes = 2 average cells for each cycle, of at most half a cell
+      IF(MAXVAL(dX) > 3.9d0*xstp) trajmode0 = 0
+
+      if ( rankMPI .eq. 0 ) then
+         write(*,'(a,a,a,1es12.4,a,1es12.4)') ' Variable grid spacing from ',path,' : min ',MINVAL(dX),' , max ',MAXVAL(dX)
+         write(*,*)
+      endif
+
+      END SUBROUTINE load_axis
+
+   END SUBROUTINE load_grid
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! subroutine yin2yang, find coordinates in other spherical grid          !!!
@@ -938,104 +504,6 @@
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! subroutine yin2yang, find coordinates in other spherical grid          !!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! subroutine interpUx, interpolate cartesian velocity from other grid     !!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE interpUx(lr,i2s,cr,yy,Uxx)
-
-   USE comvar
-
-   IMPLICIT NONE
-
-   INTEGER :: i1s,i2s,i3s,i20s,yy,yyy
-   DOUBLE PRECISION :: lr,cr,lr1,cr1,Uxx(3)
-   DOUBLE PRECISION :: y1,y2,y3,y4
-
-   CALL yin2yang(lr,cr,lr1,cr1)
-   CALL upperleft(lr1,X2(i2s),cr1,i1s,i20s,i3s)
-   
-   IF(yy == 1) THEN
-      yyy = 2
-   ELSE
-      yyy = 1
-   END IF
-
-   !Vx
-   y1 = Ux(yyy,1,i1s,i2s,i3s) ;     y3 = Ux(yyy,1,i1s+1,i2s,i3s)
-   y2 = Ux(yyy,1,i1s,i2s,i3s+1) ;   y4 = Ux(yyy,1,i1s+1,i2s,i3s+1)
-
-   CALL interp2DUx(lr1,cr1,i1s,i3s,y1,y2,y3,y4,Uxx(1))
-
-   !Vy
-   y1 = Ux(yyy,2,i1s,i2s,i3s) ;     y3 = Ux(yyy,2,i1s+1,i2s,i3s)
-   y2 = Ux(yyy,2,i1s,i2s,i3s+1) ;   y4 = Ux(yyy,2,i1s+1,i2s,i3s+1)
-
-   CALL interp2DUx(lr1,cr1,i1s,i3s,y1,y2,y3,y4,Uxx(2))
-
-   !Vz
-   y1 = Ux(yyy,3,i1s,i2s,i3s) ;     y3 = Ux(yyy,3,i1s+1,i2s,i3s)
-   y2 = Ux(yyy,3,i1s,i2s,i3s+1) ;   y4 = Ux(yyy,3,i1s+1,i2s,i3s+1)
-
-   CALL interp2DUx(lr1,cr1,i1s,i3s,y1,y2,y3,y4,Uxx(3))
-
-   RETURN
-
-   END SUBROUTINE interpUx
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! subroutine interpUx, interpolate cartesian velocity from other grid     !!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! subroutine interp, bilinear interpolation of a function                !!!
-!!! following the method given in Numerical Recipies, Press et al., p96    !!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE interp2DUx(X1s,X3s,i1s,i3s,y1,y2,y3,y4,res)
-
-   USE comvar
-   USE omp_lib
-
-   IMPLICIT NONE
-
-   DOUBLE PRECISION :: X1s,X3s
-   ! x and y coordinates of the point on the streamline
-
-   DOUBLE PRECISION :: res
-   ! result of the interpolation at the point
-
-   INTEGER :: i1s,i3s
-   ! indices of the UP-LEFT grid point closest to the considered point
-
-   DOUBLE PRECISION :: y1,y2,y3,y4,xx,zz
-   ! dummies for interpolation (numerical recipies, p96)
-
-!                          
-!                          
-!                 2----4   
-!       +Z        |    |   
-!       |         |    |  
-!       |         |    | 
-!       |         1----3
-!       |  
-!       ----- +X
-
-   xx = (X1s-X1(i1s))/(X1(i1s+1)-X1(i1s))
-   zz = (X3s-X3(i3s))/(X3(i3s+1)-X3(i3s))
-
-   res = (1d0-xx)*(1d0-zz)*y1 &
-              +(1d0-xx)*zz*y2 &
-              +xx*(1d0-zz)*y3 & 
-                    +xx*zz*y4
-
-   RETURN
-
-   END SUBROUTINE interp2DUx
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!

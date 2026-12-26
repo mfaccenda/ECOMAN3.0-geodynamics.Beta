@@ -83,17 +83,21 @@
    SUBROUTINE velocitycalc(X1s,X2s,X3s,U1s,U2s,U3s,i1s,i2s,i3s,yy)
 
    USE comvar
+   USE fegrid
    USE omp_lib
 
    IMPLICIT NONE
 
-   DOUBLE PRECISION :: X1s,X2s,X3s,X1dum,X2dum,X3dum,shiftX,shiftY,shiftZ
+   DOUBLE PRECISION :: X1s,X2s,X3s
    ! x and y coordinates of the point on the streamline
 
    DOUBLE PRECISION :: U1s,U2s,U3s
    ! interpolated velocity at the point
 
-   INTEGER :: i1s,i2s,i3s,m1,m2,m3,ix(2),iy(2),iz(2),yy
+   DOUBLE PRECISION :: u(3,2,2,2),v(3),g(3,3),w(3,2),h(3)
+   ! staggered grid: velocity at the nodes and at the point, derivatives and distances (not used here), weights
+
+   INTEGER :: i1s,i2s,i3s,i,j,k,ix(2),iy(2),iz(2),jx(2),jy(2),jz(2),yy
    ! indices of the UP-LEFT grid point closest to the extrapolation point
 
    DOUBLE PRECISION :: y1,y2,y3,y4,y5,y6,y7,y8
@@ -109,6 +113,12 @@
 !	| /       1----2
 !	|/ 
 !	----- +X
+
+   !Finite element grid
+   IF(feactive) THEN
+      CALL fe_velocity(X1s,X2s,X3s,yy,U1s,U2s,U3s)
+      RETURN
+   END IF
 
    IF(basicstag == 1) THEN
 
@@ -138,129 +148,27 @@
 
    ELSE
 
-!	             8----7
-!	            /    /|
-!	           /    / |
-!	          5----6  |
-!       +Y	  |  4-|--3
-!	|  +Z     | /  | /
-!	|  /      |/   |/
-!	| /       1----2
-!	|/ 
-!	----- +X
+   !Nodes shifted by half a cell: Vx along Y,Z ; Vy along X,Z ; Vz along X,Y
+   CALL halfnodes(X1s,i1s,X1,dX1,nx1,x1periodic,ix,w(1,1),h(1))
+   CALL halfnodes(X2s,i2s,X2,dX2,nx2,x2periodic,iy,w(2,1),h(2))
+   CALL halfnodes(X3s,i3s,X3,dX3,nx3,x3periodic,iz,w(3,1),h(3))
 
-   shiftX=(X1(i1s)+X1(i1s+1))/2d0
-   shiftY=(X2(i2s)+X2(i2s+1))/2d0
-   shiftZ=(X3(i3s)+X3(i3s+1))/2d0
-   !Vx
-   X1dum = X1s
-   X2dum = X2s
-   X3dum = X3s
-   !Modify indexes for Vx
-   m1 = i1s
-   if(m1 < 1) m1 = 1 ; if(m1 > nx1-1) m1 = nx1-1
-   ix(1) = m1 ; ix(2) = m1 + 1
- 
-   m2 = i2s
-   if(X2s < shiftY) m2 = i2s-1
-   if(x2periodic > 0 .and. (m2 < 1 .or. m2 > nx2-2)) then
-      if(m2 < 1) X2dum = x2max + X2s
-      iy(1) = nx2-1 ; iy(2) = 1
-   else
-      if(m2 < 1) m2 = 1 ; if(m2 > nx2-2) m2 = nx2-2
-      iy(1) = m2 ; iy(2) = m2+1
-   end if
-   
-   m3 = i3s
-   if(X3s < shiftZ) m3 = i3s-1
-   if(x3periodic > 0 .and. yinyang == 1 .and. (m3 < 1 .or. m3 > nx3-2)) then
-      if(m3 < 1) X3dum = x3max + X3s
-      iz(1) = nx3-1 ; iz(2) = 1
-   else
-      if(m3 < 1) m3 = 1 ; if(m3 > nx3-2) m3 = nx3-2
-      iz(1) = m3 ; iz(2) = m3+1
-   end if
+   !Basic nodes
+   jx = (/ i1s,i1s+1 /) ; w(1,2) = MIN(1d0,MAX(0d0,(X1s-X1(i1s))/dX1(i1s)))
+   jy = (/ i2s,i2s+1 /) ; w(2,2) = MIN(1d0,MAX(0d0,(X2s-X2(i2s))/dX2(i2s)))
+   jz = (/ i3s,i3s+1 /) ; w(3,2) = MIN(1d0,MAX(0d0,(X3s-X3(i3s))/dX3(i3s)))
 
-   y1 = Ui(yy,1,ix(1),iy(1),iz(1)) ; y2 = Ui(yy,1,ix(2),iy(1),iz(1))
-   y3 = Ui(yy,1,ix(2),iy(1),iz(2)) ; y4 = Ui(yy,1,ix(1),iy(1),iz(2))
-   y5 = Ui(yy,1,ix(1),iy(2),iz(1)) ; y6 = Ui(yy,1,ix(2),iy(2),iz(1))
-   y7 = Ui(yy,1,ix(2),iy(2),iz(2)) ; y8 = Ui(yy,1,ix(1),iy(2),iz(2))
+   DO k = 1, 2 ; DO j = 1, 2 ; DO i = 1, 2
+      u(1,i,j,k) = Ui(yy,1,jx(i),iy(j),iz(k))
+      u(2,i,j,k) = Ui(yy,2,ix(i),jy(j),iz(k))
+      u(3,i,j,k) = Ui(yy,3,ix(i),iy(j),jz(k))
+   END DO ; END DO ; END DO
 
-   CALL interpshift(X1dum,X2dum,X3dum,m1,m2,m3,0d0,shiftY,shiftZ,y1,y2,y3,y4,y5,y6,y7,y8,U1s)
+   CALL trilinear(1,u(1,:,:,:),w(1,2),w(2,1),w(3,1),v(1),g(1,:))
+   CALL trilinear(1,u(2,:,:,:),w(1,1),w(2,2),w(3,1),v(2),g(2,:))
+   CALL trilinear(1,u(3,:,:,:),w(1,1),w(2,1),w(3,2),v(3),g(3,:))
 
-   !Vy
-   X1dum = X1s
-   X2dum = X2s
-   X3dum = X3s
-   !Modify indexes for Vy
-   m1=i1s
-   if(X1s < shiftX) m1 = i1s-1
-   if(x1periodic > 0 .and. yinyang == 1 .and. (m1 < 1 .or. m1 > nx1-2)) then
-      if(m1 < 1) X1dum = x1max + X1s
-      ix(1) = nx1-1 ; ix(2) = 1
-   else
-      if(m1 < 1) m1=1 ; if(m1 > nx1-2) m1 = nx1-2
-      ix(1) = m1 ; ix(2) = m1 + 1
-   end if
-
-   
-   m2=i2s
-   if(m2 < 1) m2=1 ; if(m2 > nx2-1) m2 = nx2-1
-   iy(1) = m2 ; iy(2) = m2+1
-   
-   m3=i3s
-   if(X3s < shiftZ) m3 = i3s-1
-   if(x3periodic > 0 .and. yinyang == 1 .and. (m3 < 1 .or. m3 > nx3-2)) then
-      if(m3 < 1) X3dum = x3max + X3s
-      iz(1) = nx3-1 ; iz(2) = 1
-   else
-      if(m3 < 1) m3=1 ; if(m3 > nx3-2) m3 = nx3-2
-      iz(1) = m3 ; iz(2) = m3+1
-   end if
-
-
-   y1 = Ui(yy,2,ix(1),iy(1),iz(1)) ; y2 = Ui(yy,2,ix(2),iy(1),iz(1))
-   y3 = Ui(yy,2,ix(2),iy(1),iz(2)) ; y4 = Ui(yy,2,ix(1),iy(1),iz(2))
-   y5 = Ui(yy,2,ix(1),iy(2),iz(1)) ; y6 = Ui(yy,2,ix(2),iy(2),iz(1))
-   y7 = Ui(yy,2,ix(2),iy(2),iz(2)) ; y8 = Ui(yy,2,ix(1),iy(2),iz(2))
-
-   CALL interpshift(X1dum,X2dum,X3dum,m1,m2,m3,shiftX,0d0,shiftZ,y1,y2,y3,y4,y5,y6,y7,y8,U2s)
-
-   !Vz
-   X1dum = X1s
-   X2dum = X2s
-   X3dum = X3s
-   !Modify indexes for Vz
-   m1=i1s
-   if(X1s < shiftX) m1 = i1s-1
-   if(x1periodic > 0 .and. yinyang == 1 .and. (m1 < 1 .or. m1 > nx1-2)) then
-      if(m1 < 1) X1dum = x1max + X1s
-      ix(1) = nx1-1 ; ix(2) = 1
-   else
-      if(m1 < 1) m1 = 1 ; if(m1 > nx1-2) m1 = nx1-2
-      ix(1) = m1 ; ix(2) = m1 + 1
-   end if
-
-   m2=i2s
-   if(X2s < shiftY) m2 = i2s-1
-   if(x2periodic .ne. 0 .and. (m2 < 1 .or. m2 > nx2-2)) then
-      if(m2 < 1) X2dum = x2max + X2s
-      iy(1) = nx2-1 ; iy(2) = 1
-   else
-      if(m2 < 1) m2=1 ; if(m2 > nx2-2) m2 = nx2-2
-      iy(1) = m2 ; iy(2) = m2 + 1
-   end if
-   
-   m3=i3s
-   if(m3 < 1) m3=1 ; if(m3 > nx3-1) m3 = nx3-1
-   iz(1) = m3 ; iz(2) = m3+1
-
-   y1 = Ui(yy,3,ix(1),iy(1),iz(1)) ; y2 = Ui(yy,3,ix(2),iy(1),iz(1))
-   y3 = Ui(yy,3,ix(2),iy(1),iz(2)) ; y4 = Ui(yy,3,ix(1),iy(1),iz(2))
-   y5 = Ui(yy,3,ix(1),iy(2),iz(1)) ; y6 = Ui(yy,3,ix(2),iy(2),iz(1))
-   y7 = Ui(yy,3,ix(2),iy(2),iz(2)) ; y8 = Ui(yy,3,ix(1),iy(2),iz(2))
-   
-   CALL interpshift(X1dum,X2dum,X3dum,m1,m2,m3,shiftX,shiftY,0d0,y1,y2,y3,y4,y5,y6,y7,y8,U3s)
+   U1s = v(1) ; U2s = v(2) ; U3s = v(3)
 
    END IF
 
@@ -331,109 +239,66 @@
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! subroutine interp, bilinear interpolation of a function                !!!
-!!! following the method given in Numerical Recipies, Press et al., p96    !!!
+!!! subroutine TRILINEAR, trilinear interpolation of nv functions and of   !!!
+!!! their derivatives (per cell) from the values at the 8 nodes of a cell  !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE interpshift(X1s,X2s,X3s,i1s,i2s,i3s,shiftX,shiftY,shiftZ,y1,y2,y3,y4,y5,y6,y7,y8,res)
-
-   USE comvar
-   USE omp_lib
+   PURE SUBROUTINE trilinear(nv,u,xx,yy,zz,v,g)
 
    IMPLICIT NONE
 
-   DOUBLE PRECISION :: X1s,X2s,X3s,shiftX,shiftY,shiftZ
-   ! x and y coordinates of the point on the streamline
+   INTEGER, INTENT(IN) :: nv
 
-   DOUBLE PRECISION :: res
-   ! result of the interpolation at the point
+   DOUBLE PRECISION, INTENT(IN) :: u(nv,2,2,2),xx,yy,zz
+   ! values at the nodes along X, Y, Z ; position in the cell (0-1)
 
-   INTEGER :: i1s,i2s,i3s
-   ! indices of the UP-LEFT grid point closest to the considered point
+   DOUBLE PRECISION, INTENT(OUT) :: v(nv),g(nv,3)
 
-   DOUBLE PRECISION :: y1,y2,y3,y4,y5,y6,y7,y8,xx,yy,zz
-   ! dummies for interpolation (numerical recipies, p96)
+   DOUBLE PRECISION :: dx(nv,2,2),ux(nv,2,2),dy(nv,2),uxy(nv,2)
 
-!                    8----7
-!                   /    /|
-!                  /    / |
-!                 5----6  |
-!       +Y        |  4-|--3
-!       |  +Z     | /  | /
-!       |  /      |/   |/
-!       | /       1----2
-!       |/ 
-!       ----- +X
+   !Along X
+   dx  = u(:,2,:,:) - u(:,1,:,:)
+   ux  = u(:,1,:,:) + xx*dx
 
-   ! initialization to avoid warning during compilation
-   xx = 0.d0
-   yy = 0.d0
-   zz = 0.d0
+   !Along Y
+   dy  = ux(:,2,:) - ux(:,1,:)
+   uxy = ux(:,1,:) + yy*dy
 
-   if(shiftX .ne. 0) then
-      if(x1periodic > 0 .and. yinyang == 1 .and. i1s== nx1-1) then
-         xx=(X1s-shiftX)/((X1(i1s+1)-X1(i1s)+X1(2)-X1(1))/2)
-      else
-         xx=(X1s-shiftX)/((X1(i1s+2)-X1(i1s))/2)
-      end if
-   end if
-   
-   if(shiftY .ne. 0) then
-      if(x2periodic .ne. 0 .and. i2s== nx2-1) then
-         yy=(X2s-shiftY)/((X2(i2s+1)-X2(i2s)+X2(2)-X2(1))/2)
-      else
-         yy=(X2s-shiftY)/((X2(i2s+2)-X2(i2s))/2)
-      end if
-   end if
-   
-   if(shiftZ .ne. 0) then
-      if(x3periodic > 0 .and. yinyang == 1 .and. i3s== nx3-1) then
-         zz=(X3s-shiftZ)/((X3(i3s+1)-X3(i3s)+X3(2)-X3(1))/2)
-      else
-         zz=(X3s-shiftZ)/((X3(i3s+2)-X3(i3s))/2)
-      end if
-   end if
-   
-   if(shiftX .eq. 0) xx=(X1s-X1(i1s))/(X1(i1s+1)-X1(i1s))
-   if(shiftY .eq. 0) yy=(X2s-X2(i2s))/(X2(i2s+1)-X2(i2s))
-   if(shiftZ .eq. 0) zz=(X3s-X3(i3s))/(X3(i3s+1)-X3(i3s))
+   !Along Z
+   g(:,1) = (1d0-zz)*((1d0-yy)*dx(:,1,1)+yy*dx(:,2,1)) + zz*((1d0-yy)*dx(:,1,2)+yy*dx(:,2,2))
+   g(:,2) = (1d0-zz)*dy(:,1) + zz*dy(:,2)
+   g(:,3) = uxy(:,2) - uxy(:,1)
 
-   IF(xx .LT. 0d0) xx = 0d0 ; IF (xx .GT. 1d0) xx = 1d0
-   IF(yy .LT. 0d0) yy = 0d0 ; IF (yy .GT. 1d0) yy = 1d0
-   IF(zz .LT. 0d0) zz = 0d0 ; IF (zz .GT. 1d0) zz = 1d0
-
-   res = (1d0-xx)*(1d0-yy)*(1d0-zz)*y1 &
-              +xx*(1d0-yy)*(1d0-zz)*y2 &
-                    +xx*(1d0-yy)*zz*y3 &
-              +(1d0-xx)*(1d0-yy)*zz*y4 &
-              +(1d0-xx)*yy*(1d0-zz)*y5 &
-                    +xx*yy*(1d0-zz)*y6 &
-                          +xx*yy*zz*y7 &
-                    +(1d0-xx)*yy*zz*y8
+   v = uxy(:,1) + zz*g(:,3)
 
    RETURN
 
-   END SUBROUTINE interpshift
+   END SUBROUTINE trilinear
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! subroutine GRADIENTCALC, interpolation of velocity gradient tensor     !!!
+!!! subroutine GRADIENTCALC, velocity gradient tensor at a given point     !!!
+!!! It is the derivative of the velocity interpolated by velocitycalc from !!!
+!!! the 8 nodes of the cell that contains the point                        !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    SUBROUTINE gradientcalc(tid,X1s,X2s,X3s,i1,i2,i3,yy)
 
    USE comvar
+   USE fegrid
    USE omp_lib
 
    IMPLICIT NONE
 
-   DOUBLE PRECISION :: X1s,X2s,X3s,X1dum,X2dum,X3dum,shiftX,shiftY,shiftZ
+   DOUBLE PRECISION :: X1s,X2s,X3s
    ! x and y coordinates of the point on the streamline
 
-   INTEGER :: i1s,i2s,i3s,i1,i2,i3,ix(2),iy(2),iz(2),yy
-   ! indices of the UPPER-LEFT grid point closest to the considered point
+   INTEGER :: i1,i2,i3,i,j,k,ix(2),iy(2),iz(2),yy
+   ! indices of the UPPER-LEFT grid point closest to the considered point, nodes of the staggered grid
 
-   DOUBLE PRECISION :: y1,y2,y3,y4,y5,y6,y7,y8
-   ! dummies for interpolation
+   DOUBLE PRECISION :: xx,yyy,zz,w1,w2,w3,h(3),hs(3),u(3,2,2,2),v(3),g(3,3),gs(3,3),q(3,3)
+   ! weights, velocity at the nodes and at the point, gradient, rotation matrix from spherical to cartesian components
+
+   DOUBLE PRECISION :: r,sinl,cosl,sinc,cosc,divc,dtr
 
    DOUBLE PRECISION, DIMENSION(3,3) :: ee
    ! dummy for reference strain rate calculation
@@ -446,357 +311,110 @@
 
    l(tid,:,:) = 0d0 ; e(tid,:,:) = 0d0
 
-!	             8----7
-!	            /    /|
-!	           /    / |
-!	          5----6  |
-!       +Y	  |  4-|--3
-!	|  +Z     | /  | /
-!	|  /      |/   |/
-!	| /       1----2
-!	|/ 
-!	----- +X
-  
+   !Finite element grid
+   IF(feactive) THEN
+
+   CALL fe_gradient(X1s,X2s,X3s,yy,g,divc)
+
+   ELSE
+
+   !Size of the cell, position in the cell (0-1)
+   h = (/ dX1(i1),dX2(i2),dX3(i3) /)
+   xx  = MIN(1d0,MAX(0d0,(X1s-X1(i1))/h(1)))
+   yyy = MIN(1d0,MAX(0d0,(X2s-X2(i2))/h(2)))
+   zz  = MIN(1d0,MAX(0d0,(X3s-X3(i3))/h(3)))
+
    IF(basicstag == 1) THEN
 
-   i1s = i1   
-   i2s = i2   
-   i3s = i3
+   DO k = 1, 2 ; DO j = 1, 2 ; DO i = 1, 2
+      u(1,i,j,k) = Ui(yy,1,i1+i-1,i2+j-1,i3+k-1)
+      u(2,i,j,k) = Ui(yy,2,i1+i-1,i2+j-1,i3+k-1)
+      u(3,i,j,k) = Ui(yy,3,i1+i-1,i2+j-1,i3+k-1)
+   END DO ; END DO ; END DO
 
-   IF(x1periodic > 0) THEN
-      IF(i1s < 1) i1s = 1; IF(i1s > nx1-1) i1s = nx1-1   
-   ELSE
-      IF(i1s < 2) i1s = 2; IF(i1s > nx1-2) i1s = nx1-2   
-   END IF
+   CALL trilinear(3,u,xx,yyy,zz,v,g)
 
-   IF(x2periodic > 0) THEN
-      IF(i2s < 1) i2s = 1; IF(i2s > nx2-1) i2s = nx2-1   
-   ELSE
-      IF(i2s < 2) i2s = 2; IF(i2s > nx2-2) i2s = nx2-2   
-   END IF
+   DO i = 1, 3 ; g(:,i) = g(:,i)/h(i) ; END DO
 
-   IF(x3periodic > 0) THEN
-      IF(i3s < 1) i3s = 1; IF(i3s > nx3-1) i3s = nx3-1   
-   ELSE
-      IF(i3s < 2) i3s = 2; IF(i3s > nx3-2) i3s = nx3-2   
-   END IF
-
-   !dVx/dx
-   y1 = Dij(yy,1,1,i1s,i2s,i3s) ;       y2 = Dij(yy,1,1,i1s+1,i2s,i3s)
-   y3 = Dij(yy,1,1,i1s+1,i2s,i3s+1) ;   y4 = Dij(yy,1,1,i1s,i2s,i3s+1)
-   y5 = Dij(yy,1,1,i1s,i2s+1,i3s) ;     y6 = Dij(yy,1,1,i1s+1,i2s+1,i3s)
-   y7 = Dij(yy,1,1,i1s+1,i2s+1,i3s+1) ; y8 = Dij(yy,1,1,i1s,i2s+1,i3s+1)
-
-   CALL interp(X1s,X2s,X3s,i1s,i2s,i3s,y1,y2,y3,y4,y5,y6,y7,y8,l(tid,1,1))
-
-   if(isnan(l(tid,1,1))) print *,i1,i2,i3,tid,X1s,X2s,X3s,i1s,i2s,i3s,l(tid,1,1),y1,y2,y3,y4,y5,y6,y7,y8
-
-   !dVx/dy
-   y1 = Dij(yy,1,2,i1s,i2s,i3s) ;       y2 = Dij(yy,1,2,i1s+1,i2s,i3s)
-   y3 = Dij(yy,1,2,i1s+1,i2s,i3s+1) ;   y4 = Dij(yy,1,2,i1s,i2s,i3s+1)
-   y5 = Dij(yy,1,2,i1s,i2s+1,i3s) ;     y6 = Dij(yy,1,2,i1s+1,i2s+1,i3s)
-   y7 = Dij(yy,1,2,i1s+1,i2s+1,i3s+1) ; y8 = Dij(yy,1,2,i1s,i2s+1,i3s+1)
-
-   CALL interp(X1s,X2s,X3s,i1s,i2s,i3s,y1,y2,y3,y4,y5,y6,y7,y8,l(tid,1,2))
-
-   !dVx/dz
-   y1 = Dij(yy,1,3,i1s,i2s,i3s) ;       y2 = Dij(yy,1,3,i1s+1,i2s,i3s)
-   y3 = Dij(yy,1,3,i1s+1,i2s,i3s+1) ;   y4 = Dij(yy,1,3,i1s,i2s,i3s+1)
-   y5 = Dij(yy,1,3,i1s,i2s+1,i3s) ;     y6 = Dij(yy,1,3,i1s+1,i2s+1,i3s)
-   y7 = Dij(yy,1,3,i1s+1,i2s+1,i3s+1) ; y8 = Dij(yy,1,3,i1s,i2s+1,i3s+1)
-
-   CALL interp(X1s,X2s,X3s,i1s,i2s,i3s,y1,y2,y3,y4,y5,y6,y7,y8,l(tid,1,3))
-
-   !dVy/dx
-   y1 = Dij(yy,2,1,i1s,i2s,i3s) ;       y2 = Dij(yy,2,1,i1s+1,i2s,i3s)
-   y3 = Dij(yy,2,1,i1s+1,i2s,i3s+1) ;   y4 = Dij(yy,2,1,i1s,i2s,i3s+1)
-   y5 = Dij(yy,2,1,i1s,i2s+1,i3s) ;     y6 = Dij(yy,2,1,i1s+1,i2s+1,i3s)
-   y7 = Dij(yy,2,1,i1s+1,i2s+1,i3s+1) ; y8 = Dij(yy,2,1,i1s,i2s+1,i3s+1)
-
-   CALL interp(X1s,X2s,X3s,i1s,i2s,i3s,y1,y2,y3,y4,y5,y6,y7,y8,l(tid,2,1))
-
-   !dVy/dy
-   y1 = Dij(yy,2,2,i1s,i2s,i3s) ;       y2 = Dij(yy,2,2,i1s+1,i2s,i3s)
-   y3 = Dij(yy,2,2,i1s+1,i2s,i3s+1) ;   y4 = Dij(yy,2,2,i1s,i2s,i3s+1)
-   y5 = Dij(yy,2,2,i1s,i2s+1,i3s) ;     y6 = Dij(yy,2,2,i1s+1,i2s+1,i3s)
-   y7 = Dij(yy,2,2,i1s+1,i2s+1,i3s+1) ; y8 = Dij(yy,2,2,i1s,i2s+1,i3s+1)
-
-   CALL interp(X1s,X2s,X3s,i1s,i2s,i3s,y1,y2,y3,y4,y5,y6,y7,y8,l(tid,2,2))
-
-   !dVy/dz
-   y1 = Dij(yy,2,3,i1s,i2s,i3s) ;       y2 = Dij(yy,2,3,i1s+1,i2s,i3s)
-   y3 = Dij(yy,2,3,i1s+1,i2s,i3s+1) ;   y4 = Dij(yy,2,3,i1s,i2s,i3s+1)
-   y5 = Dij(yy,2,3,i1s,i2s+1,i3s) ;     y6 = Dij(yy,2,3,i1s+1,i2s+1,i3s)
-   y7 = Dij(yy,2,3,i1s+1,i2s+1,i3s+1) ; y8 = Dij(yy,2,3,i1s,i2s+1,i3s+1)
-
-   CALL interp(X1s,X2s,X3s,i1s,i2s,i3s,y1,y2,y3,y4,y5,y6,y7,y8,l(tid,2,3))
-
-   !dVz/dx
-   y1 = Dij(yy,3,1,i1s,i2s,i3s) ;       y2 = Dij(yy,3,1,i1s+1,i2s,i3s)
-   y3 = Dij(yy,3,1,i1s+1,i2s,i3s+1) ;   y4 = Dij(yy,3,1,i1s,i2s,i3s+1)
-   y5 = Dij(yy,3,1,i1s,i2s+1,i3s) ;     y6 = Dij(yy,3,1,i1s+1,i2s+1,i3s)
-   y7 = Dij(yy,3,1,i1s+1,i2s+1,i3s+1) ; y8 = Dij(yy,3,1,i1s,i2s+1,i3s+1)
-
-   CALL interp(X1s,X2s,X3s,i1s,i2s,i3s,y1,y2,y3,y4,y5,y6,y7,y8,l(tid,3,1))
-
-   !dVz/dy
-   y1 = Dij(yy,3,2,i1s,i2s,i3s) ;       y2 = Dij(yy,3,2,i1s+1,i2s,i3s)
-   y3 = Dij(yy,3,2,i1s+1,i2s,i3s+1) ;   y4 = Dij(yy,3,2,i1s,i2s,i3s+1)
-   y5 = Dij(yy,3,2,i1s,i2s+1,i3s) ;     y6 = Dij(yy,3,2,i1s+1,i2s+1,i3s)
-   y7 = Dij(yy,3,2,i1s+1,i2s+1,i3s+1) ; y8 = Dij(yy,3,2,i1s,i2s+1,i3s+1)
-
-   CALL interp(X1s,X2s,X3s,i1s,i2s,i3s,y1,y2,y3,y4,y5,y6,y7,y8,l(tid,3,2))
-
-   !dVz/dz
-   y1 = Dij(yy,3,3,i1s,i2s,i3s) ;       y2 = Dij(yy,3,3,i1s+1,i2s,i3s)
-   y3 = Dij(yy,3,3,i1s+1,i2s,i3s+1) ;   y4 = Dij(yy,3,3,i1s,i2s,i3s+1)
-   y5 = Dij(yy,3,3,i1s,i2s+1,i3s) ;     y6 = Dij(yy,3,3,i1s+1,i2s+1,i3s)
-   y7 = Dij(yy,3,3,i1s+1,i2s+1,i3s+1) ; y8 = Dij(yy,3,3,i1s,i2s+1,i3s+1)
-
-   CALL interp(X1s,X2s,X3s,i1s,i2s,i3s,y1,y2,y3,y4,y5,y6,y7,y8,l(tid,3,3))
-
-!!! Incompressibility
-   !l(tid,3,3) = -l(tid,1,1)-l(tid,2,2)
+   !Divergence at the center of the cell
+   divc = (SUM(u(1,2,:,:))-SUM(u(1,1,:,:)))/4d0/h(1) + (SUM(u(2,:,2,:))-SUM(u(2,:,1,:)))/4d0/h(2)                       &
+   &    + (SUM(u(3,:,:,2))-SUM(u(3,:,:,1)))/4d0/h(3)
+   IF(cartspher == 2) divc = divc + SUM(u(2,:,:,:))/2d0/(X2(i2)+X2(i2+1)) + SUM(u(3,:,:,:))/8d0/TAN((X3(i3)+X3(i3+1))/2d0)
 
    ELSE
 
-   !dVx/dx at -stepx1/2,-stepx2/2,-stepx3/2
-   X1dum = X1s
-   X2dum = X2s
-   X3dum = X3s
+   !Nodes shifted by half a cell: Vx along Y,Z ; Vy along X,Z ; Vz along X,Y
+   CALL halfnodes(X1s,i1,X1,dX1,nx1,x1periodic,ix,w1,hs(1))
+   CALL halfnodes(X2s,i2,X2,dX2,nx2,x2periodic,iy,w2,hs(2))
+   CALL halfnodes(X3s,i3,X3,dX3,nx3,x3periodic,iz,w3,hs(3))
 
+   DO k = 1, 2 ; DO j = 1, 2 ; DO i = 1, 2
+      u(1,i,j,k) = Ui(yy,1,i1+i-1,iy(j),iz(k))
+      u(2,i,j,k) = Ui(yy,2,ix(i),i2+j-1,iz(k))
+      u(3,i,j,k) = Ui(yy,3,ix(i),iy(j),i3+k-1)
+   END DO ; END DO ; END DO
 
-   !Modify indexes
-   i1s = i1
-   if(X1s > (X1(i1s)+X1(i1s+1))/2d0) i1s = i1+1
-   if(x1periodic .ne. 0 .and. yinyang == 1 .and. (i1s==1 .or. i1s==nx1)) then
-      if(i1s < 2) X1dum = x1max + X1s
-      ix(1) = nx1; ix(2) = 2;
-   else 
-      if(i1s < 2) i1s = 2 ; if(i1s > nx1-1) i1s = nx1-1
-      ix(1) = i1s ; ix(2) = i1s+1
-   end if 
-   
-   i2s = i2
-   if(X2s > (X2(i2s)+X2(i2s+1))/2d0) i2s = i2+1
-   if(x2periodic .ne. 0 .and. (i2s==1 .or. i2s==nx2)) then
-      if(i2s < 2) X2dum = x2max + X2s
-      iy(1) = nx2; iy(2) = 2; 
-   else 
-      if(i2s < 2) i2s = 2 ; if(i2s > nx2-1) i2s = nx2-1
-      iy(1) = i2s ; iy(2) = i2s+1
-   end if 
-   
-   i3s = i3
-   if(X3s > (X3(i3s)+X3(i3s+1))/2d0) i3s = i3+1
-   if(x3periodic .ne. 0 .and. yinyang == 1 .and. (i3s==1 .or. i3s==nx3)) then
-      if(i3s < 2) X3dum = x3max + X3s
-      iz(1) = nx3; iz(2) = 2; 
-   else 
-      if(i3s < 2) i3s = 2 ; if(i3s > nx3-1) i3s = nx3-1
-      iz(1) = i3s ; iz(2) = i3s+1
-   end if 
+   CALL trilinear(1,u(1,:,:,:),xx,w2,w3,v(1),g(1,:))
+   CALL trilinear(1,u(2,:,:,:),w1,yyy,w3,v(2),g(2,:))
+   CALL trilinear(1,u(3,:,:,:),w1,w2,zz,v(3),g(3,:))
 
-   y1 = Dij(yy,1,1,ix(1),iy(1),iz(1)) ; y2 = Dij(yy,1,1,ix(2),iy(1),iz(1))
-   y3 = Dij(yy,1,1,ix(2),iy(1),iz(2)) ; y4 = Dij(yy,1,1,ix(1),iy(1),iz(2))
-   y5 = Dij(yy,1,1,ix(1),iy(2),iz(1)) ; y6 = Dij(yy,1,1,ix(2),iy(2),iz(1))
-   y7 = Dij(yy,1,1,ix(2),iy(2),iz(2)) ; y8 = Dij(yy,1,1,ix(1),iy(2),iz(2))
+   !Distance between the nodes: cell size along the direction of the component, distance between the centers along the others
+   DO i = 1, 3 ; DO j = 1, 3
+      IF(i == j) THEN ; g(i,j) = g(i,j)/h(j) ; ELSE ; g(i,j) = g(i,j)/hs(j) ; END IF
+   END DO ; END DO
 
-   CALL interpshift(X1dum,X2dum,X3dum,i1s-1,i2s-1,i3s-1,(X1(i1s)+X1(i1s-1))/2d0,          &
-   &                (X2(i2s)+X2(i2s-1))/2d0,(X3(i3s)+X3(i3s-1))/2d0,y1,y2,y3,y4,y5,y6,y7,y8,l(tid,1,1))
-
-   !dVy/dy at -stepx1/2,-stepx2/2,-stepx3/2
-
-   y1 = Dij(yy,2,2,ix(1),iy(1),iz(1)) ; y2 = Dij(yy,2,2,ix(2),iy(1),iz(1))
-   y3 = Dij(yy,2,2,ix(2),iy(1),iz(2)) ; y4 = Dij(yy,2,2,ix(1),iy(1),iz(2))
-   y5 = Dij(yy,2,2,ix(1),iy(2),iz(1)) ; y6 = Dij(yy,2,2,ix(2),iy(2),iz(1))
-   y7 = Dij(yy,2,2,ix(2),iy(2),iz(2)) ; y8 = Dij(yy,2,2,ix(1),iy(2),iz(2))
-
-   CALL interpshift(X1dum,X2dum,X3dum,i1s-1,i2s-1,i3s-1,(X1(i1s)+X1(i1s-1))/2d0,          &
-   &                (X2(i2s)+X2(i2s-1))/2d0,(X3(i3s)+X3(i3s-1))/2d0,y1,y2,y3,y4,y5,y6,y7,y8,l(tid,2,2))
-
-   !dVz/dz
-   y1 = Dij(yy,3,3,ix(1),iy(1),iz(1)) ; y2 = Dij(yy,3,3,ix(2),iy(1),iz(1))
-   y3 = Dij(yy,3,3,ix(2),iy(1),iz(2)) ; y4 = Dij(yy,3,3,ix(1),iy(1),iz(2))
-   y5 = Dij(yy,3,3,ix(1),iy(2),iz(1)) ; y6 = Dij(yy,3,3,ix(2),iy(2),iz(1))
-   y7 = Dij(yy,3,3,ix(2),iy(2),iz(2)) ; y8 = Dij(yy,3,3,ix(1),iy(2),iz(2))
-
-   CALL interpshift(X1dum,X2dum,X3dum,i1s-1,i2s-1,i3s-1,(X1(i1s)+X1(i1s-1))/2d0,          &
-   &                (X2(i2s)+X2(i2s-1))/2d0,(X3(i3s)+X3(i3s-1))/2d0,y1,y2,y3,y4,y5,y6,y7,y8,l(tid,3,3))
-
-!!! Incompressibility
-   !l(tid,3,3) = -l(tid,1,1)-l(tid,2,2)
-
-   !dVx/dy at 0,0,stepx3/2
-   X1dum = X1s
-   X2dum = X2s
-   X3dum = X3s
-
-   shiftZ = (X3(i3)+X3(i3+1))/2d0
-   !Modify indexes
-   i1s = i1
-   if(i1s .lt. 1) i1s = 1 ; if(i1s > nx1-1) i1s = nx1-1
-   ix(1) = i1s ; ix(2) = i1s+1
-   
-   i2s = i2
-   if(x2periodic .ne. 0) then
-      if(i2s < 1) i2s = 1 ; if(i2s > nx2-1) i2s = nx2-1
-   else
-      if(i2s < 2) i2s = 2 ; if(i2s > nx2-2) i2s = nx2-2
-   end if
-   iy(1) = i2s ; iy(2) = i2s+1
-   
-   i3s = i3
-   if(X3s < shiftZ) i3s = i3-1
-   if(x3periodic .ne. 0 .and. yinyang == 1 .and. (i3s==1 .or. i3s==nx3-1)) then
-      if(i3s < 2) X3dum = x3max + X3s
-      iz(1) = nx3-1; iz(2) = 1;
-   else 
-      if(i3s < 1) i3s = 1 ; if(i3s > nx3-2) i3s = nx3-2
-      iz(1) = i3s ; iz(2) = i3s+1
-   end if
-
-   y1 = Dij(yy,1,2,ix(1),iy(1),iz(1)) ; y2 = Dij(yy,1,2,ix(2),iy(1),iz(1))
-   y3 = Dij(yy,1,2,ix(2),iy(1),iz(2)) ; y4 = Dij(yy,1,2,ix(1),iy(1),iz(2))
-   y5 = Dij(yy,1,2,ix(1),iy(2),iz(1)) ; y6 = Dij(yy,1,2,ix(2),iy(2),iz(1))
-   y7 = Dij(yy,1,2,ix(2),iy(2),iz(2)) ; y8 = Dij(yy,1,2,ix(1),iy(2),iz(2))
-
-   CALL interpshift(X1dum,X2dum,X3dum,i1s,i2s,i3s,0d0,0d0,shiftZ,y1,y2,y3,y4,y5,y6,y7,y8,l(tid,1,2))
-
-   !dVy/dx at 0,0,stepx3/2
-
-   i1s = i1
-   if(x1periodic .ne. 0 .and. yinyang == 1) then
-      if(i1s < 1) i1s = 1 ; if(i1s > nx1-1) i1s = nx1-1
-   else
-      if(i1s < 2) i1s = 2 ; if(i1s > nx1-2) i1s = nx1-2
-   end if
-   ix(1) = i1s ; ix(2) = i1s+1
-   
-   i2s = i2
-   if(i2s < 1) i2s = 1 ; if(i2s > nx2-1) i2s = nx2-1
-   iy(1) = i2s ; iy(2) = i2s+1
-   
-   y1 = Dij(yy,2,1,ix(1),iy(1),iz(1)) ; y2 = Dij(yy,2,1,ix(2),iy(1),iz(1))
-   y3 = Dij(yy,2,1,ix(2),iy(1),iz(2)) ; y4 = Dij(yy,2,1,ix(1),iy(1),iz(2))
-   y5 = Dij(yy,2,1,ix(1),iy(2),iz(1)) ; y6 = Dij(yy,2,1,ix(2),iy(2),iz(1))
-   y7 = Dij(yy,2,1,ix(2),iy(2),iz(2)) ; y8 = Dij(yy,2,1,ix(1),iy(2),iz(2))
-
-   CALL interpshift(X1dum,X2dum,X3dum,i1s,i2s,i3s,0d0,0d0,shiftZ,y1,y2,y3,y4,y5,y6,y7,y8,l(tid,2,1))
-
-   !dVx/dz at 0,stepx2/2,0
-   X1dum = X1s
-   X2dum = X2s
-   X3dum = X3s
-   shiftY = (X2(i2)+X2(i2+1))/2d0
-   !Modify indexes
-   i1s=i1
-   if(i1s < 1) i1s=1 ; if(i1s > nx1-1) i1s = nx1-1
-   ix(1) = i1s ; ix(2) = i1s+1
-   
-   i2s = i2
-   if(X2s < shiftY) i2s = i2-1
-   if(x2periodic .ne. 0 .and. (i2s==1 .or. i2s==nx2-1)) then
-      if(i2s < 2) X2dum = x2max + X2s
-      iy(1) = nx2-1; iy(2) = 1;
-   else 
-      if(i2s < 1) i2s = 1 ; if(i2s > nx2-2) i2s = nx2-2
-      iy(1) = i2s ; iy(2) = i2s+1
-   end if
-
-   i3s = i3
-   if(x3periodic .ne. 0 .and. yinyang == 1) then
-      if(i3s < 1) i3s = 1 ; if(i3s > nx3-1) i3s = nx3-1
-   else
-      if(i3s < 2) i3s = 2 ; if(i3s > nx3-2) i3s = nx3-2
-   end if
-   iz(1) = i3s ; iz(2) = i3s+1
-
-   y1 = Dij(yy,1,3,ix(1),iy(1),iz(1)) ; y2 = Dij(yy,1,3,ix(2),iy(1),iz(1))
-   y3 = Dij(yy,1,3,ix(2),iy(1),iz(2)) ; y4 = Dij(yy,1,3,ix(1),iy(1),iz(2))
-   y5 = Dij(yy,1,3,ix(1),iy(2),iz(1)) ; y6 = Dij(yy,1,3,ix(2),iy(2),iz(1))
-   y7 = Dij(yy,1,3,ix(2),iy(2),iz(2)) ; y8 = Dij(yy,1,3,ix(1),iy(2),iz(2))
-
-   CALL interpshift(X1dum,X2dum,X3dum,i1s,i2s,i3s,0d0,shiftY,0d0,y1,y2,y3,y4,y5,y6,y7,y8,l(tid,1,3))
-
-   !dVz/dx at 0,stepx2/2,0
-
-   i1s = i1
-   if(x1periodic .ne. 0 .and. yinyang == 1) then
-      if(i1s < 1) i1s = 1 ; if(i1s > nx1-1) i1s = nx1-1
-   else
-      if(i1s < 2) i1s = 2 ; if(i1s > nx1-2) i1s = nx1-2
-   end if
-   ix(1) = i1s ; ix(2) = i1s+1
- 
-   i3s = i3
-   if(i3s < 1) i3s = 1 ; if(i3s > nx3-1) i3s = nx3-1
-   iz(1) = i3s ; iz(2) = i3s+1
-
-   y1 = Dij(yy,3,1,ix(1),iy(1),iz(1)) ; y2 = Dij(yy,3,1,ix(2),iy(1),iz(1))
-   y3 = Dij(yy,3,1,ix(2),iy(1),iz(2)) ; y4 = Dij(yy,3,1,ix(1),iy(1),iz(2))
-   y5 = Dij(yy,3,1,ix(1),iy(2),iz(1)) ; y6 = Dij(yy,3,1,ix(2),iy(2),iz(1))
-   y7 = Dij(yy,3,1,ix(2),iy(2),iz(2)) ; y8 = Dij(yy,3,1,ix(1),iy(2),iz(2))
-
-   CALL interpshift(X1dum,X2dum,X3dum,i1s,i2s,i3s,0d0,shiftY,0d0,y1,y2,y3,y4,y5,y6,y7,y8,l(tid,3,1))
-
-   !dVy/dz at stepx1/2,0,0
-   X1dum = X1s
-   X2dum = X2s
-   X3dum = X3s
-   shiftX = (X1(i1)+X1(i1+1))/2d0
-   !Modify indexes
-   i1s=i1
-   if(X1s < shiftX) i1s=i1-1
-   if(x1periodic .ne. 0 .and. yinyang == 1 .and. (i1s==1 .or. i1s==nx1-1)) then
-      if(i1s < 2) X1dum = x1max + X1s
-      ix(1) = nx1-1; ix(2) = 1;
-   else
-      if(i1s .lt. 1) i1s=1 ; if(i1s>nx1-2) i1s=nx1-2
-      ix(1) = i1s ; ix(2) = i1s+1
-   end if
-   
-   i2s=i2
-   if(i2s .lt. 1) i2s=1 ; if(i2s>nx2-1) i2s=nx2-1
-   iy(1)=i2s ; iy(2)=i2s+1
-   
-   i3s=i3
-   if(x3periodic .ne. 0 .and. yinyang == 1) then
-      if(i3s .lt. 1) i3s=1 ; if(i3s>nx3-1) i3s=nx3-1
-   else
-      if(i3s .lt. 2) i3s=2 ; if(i3s>nx3-2) i3s=nx3-2
-   end if
-   iz(1) = i3s ; iz(2) = i3s+1
-
-   y1 = Dij(yy,2,3,ix(1),iy(1),iz(1)) ; y2 = Dij(yy,2,3,ix(2),iy(1),iz(1))
-   y3 = Dij(yy,2,3,ix(2),iy(1),iz(2)) ; y4 = Dij(yy,2,3,ix(1),iy(1),iz(2))
-   y5 = Dij(yy,2,3,ix(1),iy(2),iz(1)) ; y6 = Dij(yy,2,3,ix(2),iy(2),iz(1))
-   y7 = Dij(yy,2,3,ix(2),iy(2),iz(2)) ; y8 = Dij(yy,2,3,ix(1),iy(2),iz(2))
-
-   CALL interpshift(X1dum,X2dum,X3dum,i1s,i2s,i3s,shiftX,0d0,0d0,y1,y2,y3,y4,y5,y6,y7,y8,l(tid,2,3))
-
-   !dVz/dy at stepx1/2,0,0
-
-   i2s=i2
-   if(x2periodic .ne. 0) then
-      if(i2s .lt. 1) i2s=1 ; if(i2s>nx2-1) i2s=nx2-1
-   else
-      if(i2s .lt. 2) i2s=2 ; if(i2s>nx2-2) i2s=nx2-2
-   end if
-   iy(1)=i2s ; iy(2)=i2s+1
-
-   i3s=i3
-   if(i3s .lt. 1) i3s=1 ; if(i3s>nx3-1) i3s=nx3-1
-   iz(1) = i3s ; iz(2) = i3s+1
-
-   y1 = Dij(yy,3,2,ix(1),iy(1),iz(1)) ; y2 = Dij(yy,3,2,ix(2),iy(1),iz(1))
-   y3 = Dij(yy,3,2,ix(2),iy(1),iz(2)) ; y4 = Dij(yy,3,2,ix(1),iy(1),iz(2))
-   y5 = Dij(yy,3,2,ix(1),iy(2),iz(1)) ; y6 = Dij(yy,3,2,ix(2),iy(2),iz(1))
-   y7 = Dij(yy,3,2,ix(2),iy(2),iz(2)) ; y8 = Dij(yy,3,2,ix(1),iy(2),iz(2))
-
-   CALL interpshift(X1dum,X2dum,X3dum,i1s,i2s,i3s,shiftX,0d0,0d0,y1,y2,y3,y4,y5,y6,y7,y8,l(tid,3,2))
+   !Divergence at the center of the cell
+   divc = (Ui(yy,1,i1+1,i2,i3)-Ui(yy,1,i1,i2,i3))/h(1) + (Ui(yy,2,i1,i2+1,i3)-Ui(yy,2,i1,i2,i3))/h(2)                   &
+   &    + (Ui(yy,3,i1,i2,i3+1)-Ui(yy,3,i1,i2,i3))/h(3)
 
    END IF
+
+   !Spherical coordinates: V = R*sin(Theta)*v(1)*ePhi + v(2)*eR + R*v(3)*eTheta, with v(1),v(3) in rad/s and v(2) in m/s
+   IF(cartspher == 2) THEN
+
+      r = X2s
+      sinl = sin(X1s) ; cosl = cos(X1s)
+      sinc = sin(X3s) ; cosc = cos(X3s)
+
+      !Components ePhi,eR,eTheta of (dV/dPhi)/(R*sin(Theta))
+      gs(1,1) = g(1,1) + v(2)/r + v(3)*cosc/sinc
+      gs(2,1) = g(2,1)/(r*sinc) - v(1)*sinc
+      gs(3,1) = g(3,1)/sinc - v(1)*cosc
+      !Components ePhi,eR,eTheta of dV/dR
+      gs(1,2) = sinc*(r*g(1,2) + v(1))
+      gs(2,2) = g(2,2)
+      gs(3,2) = r*g(3,2) + v(3)
+      !Components ePhi,eR,eTheta of (dV/dTheta)/R
+      gs(1,3) = sinc*g(1,3) + v(1)*cosc
+      gs(2,3) = g(2,3)/r - v(3)
+      gs(3,3) = g(3,3) + v(2)/r
+
+      !Now in cartesian coordinates: the columns of q are ePhi,eR,eTheta
+      q(1,1) =-sinl ; q(1,2) = sinc*cosl ; q(1,3) = cosc*cosl
+      q(2,1) = cosl ; q(2,2) = sinc*sinl ; q(2,3) = cosc*sinl
+      q(3,1) = 0d0  ; q(3,2) = cosc      ; q(3,3) =-sinc
+
+      !Yang grid: cartesian axes of the Yin grid, x_n = -x_e, y_n = z_e, z_n = y_e
+      IF(yy == 2) THEN
+         q(1,:) = -q(1,:)
+         evals = q(2,:) ; q(2,:) = q(3,:) ; q(3,:) = evals
+      END IF
+
+      g = MATMUL(q,MATMUL(gs,TRANSPOSE(q)))
+
+   END IF
+
+   END IF
+
+   !The interpolated velocity does not conserve the volume in each point of the cell: use the divergence at its center
+   !(0 with ODFTEX, that requires incompressibility)
+   IF(texmod > 0) divc = 0d0
+   dtr = (g(1,1)+g(2,2)+g(3,3)-divc)/3d0
+   g(1,1) = g(1,1) - dtr
+   g(2,2) = g(2,2) - dtr
+   g(3,3) = g(3,3) - dtr
+
+   l(tid,:,:) = g
 
 !!! strain rate tensor
    e(tid,1,1) = l(tid,1,1) ; e(tid,3,3) = l(tid,3,3) ; e(tid,2,2) = l(tid,2,2)
@@ -806,7 +424,7 @@
 
 !! reference strain rate
    ee = e(tid,:,:)
-   if(isnan(ee(1,1))) print *,i1,i2,i3,tid,ee,l(tid,:,:),Dij(yy,:,:,i1,i2,i3)
+   if(isnan(ee(1,1))) print *,'Velocity gradient is NaN',i1,i2,i3,tid,X1s,X2s,X3s,l(tid,:,:)
 
    CALL DSYEVQ3(ee,evects,evals)
    epsnot(tid) = MAXVAL(ABS(evals))
@@ -1066,6 +684,7 @@
    SUBROUTINE disldiff(m,i1,i2,i3,fractdisl)
 
    USE comvar
+   USE fegrid
    USE omp_lib
 
    IMPLICIT NONE
@@ -1075,13 +694,20 @@
 
    yy = mYY(m)
 
-   !!! Temperature
+   IF(feactive) THEN
+
+   CALL fe_scalar(fefd,mx1(m),mx2(m),mx3(m),yy,fractdisl)
+
+   ELSE
+
    y1 = Fd(yy,i1,i2,i3) ;       y2 = Fd(yy,i1+1,i2,i3)
    y3 = Fd(yy,i1+1,i2,i3+1) ;   y4 = Fd(yy,i1,i2,i3+1)
    y5 = Fd(yy,i1,i2+1,i3) ;     y6 = Fd(yy,i1+1,i2+1,i3)
    y7 = Fd(yy,i1+1,i2+1,i3+1) ; y8 = Fd(yy,i1,i2+1,i3+1)
 
    CALL interp(mx1(m),mx2(m),mx3(m),i1,i2,i3,y1,y2,y3,y4,y5,y6,y7,y8,fractdisl)
+
+   END IF
  
    !Scaling factor for deformation accommodated by anisotropic phase
    fractdisl = fractdisl * fractdislrock(rocktype(m))

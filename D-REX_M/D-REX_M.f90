@@ -479,7 +479,7 @@
 
    !$omp parallel do & 
    !$omp schedule(dynamic,16) &
-   !$omp shared(mx1,mx2,mx123,mrtYY,X1,X2,Dij,Fd,Fij,e,l,epsnot,rocktype,rho,fractdislrock,max_strain) &
+   !$omp shared(mx1,mx2,mx123,mrtYY,X1,X2,Ui,Fd,Fij,e,l,epsnot,rocktype,rho,fractdislrock,max_strain) &
    !$omp private(tid,m,i1,i2,fractdisl) &    
    !$omp firstprivate(marknum,dt,size,size3,alt,lambda,Xol,Mob,chi,tau,stressexp,strainmax,ncyc) &
    !$omp firstprivate(fsemod,fractdislmod,uppermantlemod,x1min,x2min,x1max,x2max,nx1,nx2)
@@ -493,7 +493,7 @@
 
          CALL upperleft2D(mx1(m),mx2(m),i1,i2)   
 
-!!! Interpolate velocity gradient tensor
+!!! Velocity gradient tensor from the velocity at the nodes of the cell
 
          tid =  OMP_GET_THREAD_NUM()*tpad + 1
 
@@ -559,7 +559,7 @@
 
    !$omp parallel do & 
    !$omp schedule(dynamic,16) &
-   !$omp shared(mx1,mx2,mx3,mx123,mrtYY,mYY,X1,X2,X3,Dij,Ui,Fd,epsnot,rocktype,max_strain) &
+   !$omp shared(mx1,mx2,mx3,mx123,mrtYY,mYY,X1,X2,X3,Ui,Fd,epsnot,rocktype,max_strain) &
    !$omp private(tid,m,i1,i2,i3,fractdisl) &    
    !$omp firstprivate(marknum,dt,strainmax,ncyc) &
    !$omp firstprivate(fsemod,fractdislmod,uppermantlemod,x1min,x2min,x3min,x1max,x2max,x3max,nx1,nx2,nx3)
@@ -573,7 +573,7 @@
 
          CALL upperleft(mx1(m),mx2(m),mx3(m),i1,i2,i3)
 
-!!! Interpolate velocity gradient tensor
+!!! Velocity gradient tensor from the velocity at the nodes of the cell
 
          tid =  OMP_GET_THREAD_NUM()*tpad + 1
 
@@ -711,7 +711,7 @@
 
    !$omp parallel do & 
    !$omp schedule(dynamic,16) &
-   !$omp shared(mx1,mx2,mx123,mrtYY,X1,X2,Dij,Ui,Fd,Fij,e,l,epsnot) &
+   !$omp shared(mx1,mx2,mx123,mrtYY,X1,X2,Ui,Fd,Fij,e,l,epsnot) &
    !$omp shared(rocktype,rho,fractdislrock) &
    !$omp private(tid,m,i1,i2,fractdisl,rocktype_old) &    
    !$omp firstprivate(marknum,dt,size,size3,alt,lambda,Xol,Mob,chi,tau,stressexp,ncyc) &
@@ -726,7 +726,7 @@
 
          CALL upperleft2D(mx1(m),mx2(m),i1,i2)   
 
-!!! Interpolate velocity gradient tensor
+!!! Velocity gradient tensor from the velocity at the nodes of the cell
 
          tid =  OMP_GET_THREAD_NUM()*tpad + 1
 
@@ -805,7 +805,7 @@
 
    !$omp parallel do & 
    !$omp schedule(dynamic,16) &
-   !$omp shared(mx1,mx2,mx3,mx123,mrtYY,mYY,X1,X2,X3,Dij,Ui,Fd,Fij,e,l,epsnot) &
+   !$omp shared(mx1,mx2,mx3,mx123,mrtYY,mYY,X1,X2,X3,Ui,Fd,Fij,e,l,epsnot) &
    !$omp shared(rocktype,rho,fractdislrock) &
    !$omp private(tid,m,i1,i2,i3,fractdisl,rocktype_old) &    
    !$omp firstprivate(marknum,timesum,dt,size,size3,alt,lambda,Xol,Mob,chi,tau,stressexp,ncyc) &
@@ -820,7 +820,7 @@
 
          CALL upperleft(mx1(m),mx2(m),mx3(m),i1,i2,i3)
 
-!!! Interpolate velocity gradient tensor
+!!! Velocity gradient tensor from the velocity at the nodes of the cell
 
          tid =  OMP_GET_THREAD_NUM()*tpad + 1
 

@@ -244,13 +244,13 @@
 !!! Xol given as a percentage
    Xol = Xol/1d2
 
-!!! Initialization of the Eulerian fields: velocity, velocity gradient, FSE, P, T, etc.
+!!! Initialization of the Eulerian fields: velocity, FSE, P, T, etc.
    yy = yinyang
    IF(dimensions == 2) nx3 = 1
    nodenum = nx1*nx2*nx3
 
-   ALLOCATE(X1(nx1),X2(nx2),X3(nx3),Ui(yy,3,nx1,nx2,nx3),Dij(yy,3,3,nx1,nx2,nx3))
-   memnodes=nx1+nx2+nx3+DBLE(nodenum)*yy*17 !Including V1,V2,Ux in loadsave.f90
+   ALLOCATE(X1(nx1),X2(nx2),X3(nx3),Ui(yy,3,nx1,nx2,nx3))
+   memnodes=nx1+nx2+nx3+DBLE(nodenum)*yy*5 !Including V1,V2 in loadsave.f90
    IF(dimensions == 3) memnodes = memnodes + nodenum*yy !Including V3 in loadsave.f90
 
    IF(ptmod > 0) THEN 
@@ -288,7 +288,14 @@
       X3(i3) = X3(i3-1) + x3stp   
    END DO  
    X3(nx3) = x3max
-   
+
+   !Size of the cells
+   ALLOCATE(dX1(nx1-1),dX2(nx2-1),dX3(MAX(nx3-1,1)))
+   dX1 = x1stp ; dX2 = x2stp ; dX3 = x3stp
+
+   !Grids with variable spacing: use the coordinates saved in the first file
+   CALL load_grid(Tinit,input_dir)
+
    call MPI_Barrier(MPI_COMM_WORLD,errMPI)
 
    if ( rankMPI .eq. 1 ) then
@@ -342,7 +349,7 @@
 
    ALLOCATE(mx1(marknum),mx2(marknum),mx3(marknum),mYY(marknum),rocktype(marknum),rho(marknum))
    !Options set by environment variables (see fabric.f90 and module.f90)
-   trajmode = 1 ; IF(yy == 2) trajmode = 0
+   trajmode = trajmode0 ; IF(yy == 2) trajmode = 0
    CALL GET_ENVIRONMENT_VARIABLE('DREX_TRAJ',str,i,j) ; IF(j == 0 .AND. i > 0) READ(str,*) k
    IF(j == 0 .AND. i > 0 .AND. yy == 1) trajmode = k
    CALL GET_ENVIRONMENT_VARIABLE('DREX_DSMERGE',str,i,j) ; IF(j == 0 .AND. i > 0) READ(str,*) dsmerge

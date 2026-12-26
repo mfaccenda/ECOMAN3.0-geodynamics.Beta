@@ -71,16 +71,16 @@
    INTEGER :: nodenum !! number of Eulerian grid nodes       
    DOUBLE PRECISION :: x1min,x2min,x3min     
    DOUBLE PRECISION :: x1max,x2max,x3max     
-   DOUBLE PRECISION :: x1stp,x2stp,x3stp     
+   DOUBLE PRECISION :: x1stp,x2stp,x3stp !! average grid spacing
 
    DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: X1,X2,X3
    ! X,Y grid points coordinate
 
-   DOUBLE PRECISION, DIMENSION(:,:,:,:,:), ALLOCATABLE :: Ui,Ux
-   ! velocity vector - U1(x1,x2,x3)=Ui(1,x1,x2,x3)
+   DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: dX1,dX2,dX3
+   ! size of the cells: dX1(i1) = X1(i1+1)-X1(i1)
 
-   DOUBLE PRECISION, DIMENSION(:,:,:,:,:,:), ALLOCATABLE :: Dij
-   ! velocity gradient tensor - D11(x1,x2,x3)=Dij(1,1,x1,x2,x3)
+   DOUBLE PRECISION, DIMENSION(:,:,:,:,:), ALLOCATABLE :: Ui
+   ! velocity vector - U1(x1,x2,x3)=Ui(1,x1,x2,x3)
 
    DOUBLE PRECISION, DIMENSION(:,:,:,:), ALLOCATABLE :: Tk,Pa,Fd
    ! temperature, pressure, fraction of dislocation creep
@@ -98,7 +98,7 @@
    ! trajmode = 1: mx123 contains only the final position. The displacements during each cycle are stored in mdx as
    !               2 byte integers, in units of x1stp/2^14, etc. ; ipos = present position in the same units
    ! trajmode = 0: mx123 contains the position at each cycle (always used for yin-yang grids)
-   INTEGER :: trajmode
+   INTEGER :: trajmode,trajmode0 = 1
    INTEGER(2), DIMENSION(:,:,:), ALLOCATABLE :: mdx
    INTEGER(8), DIMENSION(:,:), ALLOCATABLE :: ipos
    INTEGER(1), DIMENSION(:,:,:), ALLOCATABLE :: mrtYY !26062024

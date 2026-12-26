@@ -20,6 +20,7 @@ h5pfc $FFLAGS -o drex_m     \
     DistComm.f90         \
     DistGrid.F90         \
     module.f90           \
+    fegrid.f90           \
     odfdrx.f90           \
     D-REX_M.f90  	 \
     read_input_file.f90  \

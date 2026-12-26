@@ -89,10 +89,10 @@
    DOUBLE PRECISION :: U1s,U2s
    ! interpolated velocity at the point
 
-   INTEGER :: i1s,i2s,m1,m2
-   ! indices of the UP-LEFT grid point closest to the extrapolation point
+   INTEGER :: i1s,i2s,ix(2),iy(2)
+   ! indices of the UP-LEFT grid point closest to the extrapolation point, nodes of the staggered grid
 
-   DOUBLE PRECISION :: y1,y2,y3,y4
+   DOUBLE PRECISION :: y1,y2,y3,y4,xx,yy,w1,w2,h1,h2
    ! dummies for interpolation
 
 !                          
@@ -120,33 +120,21 @@
 
    ELSE
 
+   !Nodes shifted by half a cell: Vx along Y, Vy along X
+   CALL halfnodes(X1s,i1s,X1,dX1,nx1,x1periodic,ix,w1,h1)
+   CALL halfnodes(X2s,i2s,X2,dX2,nx2,x2periodic,iy,w2,h2)
+
    !Vx
+   xx = MIN(1d0,MAX(0d0,(X1s-X1(i1s))/dX1(i1s)))
 
-   !Modify indexes for Vx
-   m1=i1s
-   if(m1 .lt. 1) m1=1 ; if(m1 .gt. nx1-1) m1 = nx1-1
-   m2=i2s
-   if(X2s .lt. (X2(m2)+X2(m2+1))/2d0) m2 = i2s-1
-   if(m2 .lt. 1) m2=1 ; if(m2 .gt. nx2-2) m2 = nx2-2
+   U1s = (1d0-xx)*((1d0-w2)*Ui(1,1,i1s  ,iy(1),1) + w2*Ui(1,1,i1s  ,iy(2),1)) &
+             + xx*((1d0-w2)*Ui(1,1,i1s+1,iy(1),1) + w2*Ui(1,1,i1s+1,iy(2),1))
 
-   y1 = Ui(1,1,m1,m2  ,1) ; y3 = Ui(1,1,m1+1,m2  ,1)
-   y2 = Ui(1,1,m1,m2+1,1) ; y4 = Ui(1,1,m1+1,m2+1,1)
+   !Vy
+   yy = MIN(1d0,MAX(0d0,(X2s-X2(i2s))/dX2(i2s)))
 
-   CALL interpshift2D(X1s,X2s,m1,m2,0d0,(X2(m2)+X2(m2+1))/2d0,y1,y2,y3,y4,U1s)
-
-   !Vy (should modify when periodic)
-
-   !Modify indexes for Vy
-   m1=i1s
-   if(X1s .lt. (X1(m1)+X1(m1+1))/2d0) m1 = i1s-1
-   if(m1 .lt. 1) m1=1 ; if(m1 .gt. nx1-2) m1 = nx1-2
-   m2=i2s
-   if(m2 .lt. 1) m2=1 ; if(m2 .gt. nx2-1) m2 = nx2-1
-
-   y1 = Ui(1,2,m1,m2  ,1) ; y3 = Ui(1,2,m1+1,m2  ,1)
-   y2 = Ui(1,2,m1,m2+1,1) ; y4 = Ui(1,2,m1+1,m2+1,1)
-
-   CALL interpshift2D(X1s,X2s,m1,m2,(X1(m1)+X1(m1+1))/2d0,0d0,y1,y2,y3,y4,U2s)
+   U2s = (1d0-yy)*((1d0-w1)*Ui(1,2,ix(1),i2s  ,1) + w1*Ui(1,2,ix(2),i2s  ,1)) &
+             + yy*((1d0-w1)*Ui(1,2,ix(1),i2s+1,1) + w1*Ui(1,2,ix(2),i2s+1,1))
 
    END IF
 
@@ -207,76 +195,54 @@
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! subroutine interp, bilinear interpolation of a function                !!!
-!!! following the method given in Numerical Recipies, Press et al., p96    !!!
+!!! subroutine HALFNODES, nodes of the staggered grid (at the center of    !!!
+!!! the cells) on the two sides of a point, weight of the second one and   !!!
+!!! distance between them                                                  !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE interpshift2D(X1s,X2s,i1s,i2s,shiftX,shiftY,y1,y2,y3,y4,res)
-
-   USE comvar
-   USE omp_lib
+   SUBROUTINE halfnodes(xs,i,x,dx,nx,xperiodic,k,w,h)
 
    IMPLICIT NONE
 
-   DOUBLE PRECISION :: X1s,X2s,shiftX,shiftY
-   ! x and y coordinates of the point on the streamline
+   INTEGER, INTENT(IN) :: i,nx,xperiodic
+   ! cell that contains the point, number of basic nodes, periodic boundary
 
-   DOUBLE PRECISION :: res
-   ! result of the interpolation at the point
+   DOUBLE PRECISION, INTENT(IN) :: xs,x(nx),dx(nx-1)
+   ! coordinate of the point and of the basic nodes, size of the cells
 
-   INTEGER :: i1s,i2s
-   ! indices of the UP-LEFT grid point closest to the considered point
+   INTEGER, INTENT(OUT) :: k(2)
+   DOUBLE PRECISION, INTENT(OUT) :: w,h
 
-   DOUBLE PRECISION :: y1,y2,y3,y4,xx,yy
-   ! dummies for interpolation (numerical recipies, p96)
+   DOUBLE PRECISION :: d
 
-!                          
-!                 2----4   
-!       +Y        |    |   
-!       |         |    |  
-!       |         |    | 
-!       |         1----3
-!       |  
-!       ----- +X
-!                          
+   !Distance from the center of the cell
+   d = xs - x(i) - dx(i)/2d0
 
-   ! initialization to avoid warning during compilation
-   xx = 0.d0
-   yy = 0.d0
+   k(1) = i ; IF(d < 0d0) k(1) = i-1
 
-   if(shiftX .ne. 0) then
-      if(x1periodic .ne. 0 .and. i1s== nx1-1) then
-         xx=(X1s-shiftX)/((X1(i1s+1)-X1(i1s)+X1(2)-X1(1))/2)
-      else
-         xx=(X1s-shiftX)/((X1(i1s+2)-X1(i1s))/2)
-      end if
-   end if
+   IF(xperiodic > 0 .AND. (k(1) < 1 .OR. k(1) > nx-2)) THEN
+      k(1) = nx-1 ; k(2) = 1
+   ELSE
+      k(1) = MAX(1,MIN(nx-2,k(1))) ; k(2) = k(1)+1
+   END IF
 
-   if(shiftY .ne. 0) then
-      if(x2periodic .ne. 0 .and. i2s== nx2-1) then
-         yy=(X2s-shiftY)/((X2(i2s+1)-X2(i2s)+X2(2)-X2(1))/2)
-      else
-         yy=(X2s-shiftY)/((X2(i2s+2)-X2(i2s))/2)
-      end if
-   end if
-   
-   if(shiftX .eq. 0) xx=(X1s-X1(i1s))/(X1(i1s+1)-X1(i1s))
-   if(shiftY .eq. 0) yy=(X2s-X2(i2s))/(X2(i2s+1)-X2(i2s))
+   h = (dx(k(1))+dx(k(2)))/2d0
 
-   IF(xx .LT. 0d0) xx = 0d0 ; IF (xx .GT. 1d0) xx = 1d0
-   IF(yy .LT. 0d0) yy = 0d0 ; IF (yy .GT. 1d0) yy = 1d0
-
-   res = (1d0-xx)*(1d0-yy)*y1 &
-              +(1d0-xx)*yy*y2 &  
-              +xx*(1d0-yy)*y3 &
-                    +xx*yy*y4  
+   IF(k(1) == i) THEN
+      w = d/h
+   ELSE
+      w = 1d0 + d/h
+   END IF
+   w = MIN(1d0,MAX(0d0,w))
 
    RETURN
 
-   END SUBROUTINE interpshift2D
+   END SUBROUTINE halfnodes
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! subroutine GRADIENTCALC, interpolation of velocity gradient tensor     !!!
+!!! subroutine GRADIENTCALC2D, velocity gradient tensor at a given point   !!!
+!!! It is the derivative of the velocity interpolated by velocitycalc2D    !!!
+!!! from the 4 nodes of the cell that contains the point                   !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    SUBROUTINE gradientcalc2D(tid,X1s,X2s,i1,i2)
@@ -289,11 +255,11 @@
    DOUBLE PRECISION :: X1s,X2s
    ! x and y coordinates of the point on the streamline
 
-   INTEGER :: i1s,i2s,i1,i2
-   ! indices of the UPPER-LEFT grid point closest to the considered point
+   INTEGER :: i1,i2,j,k,ix(2),iy(2)
+   ! indices of the UPPER-LEFT grid point closest to the considered point, nodes of the staggered grid
 
-   DOUBLE PRECISION :: y1,y2,y3,y4
-   ! dummies for interpolation
+   DOUBLE PRECISION :: xx,yy,w1,w2,h1,h2,hs1,hs2,u(2,2,2),v(2),g(2,2),q(2,2),r,divc,dtr
+   ! weights, velocity at the nodes and at the point, gradient, rotation matrix from polar to cartesian components
 
    DOUBLE PRECISION, DIMENSION(3,3) :: ee
    ! dummy for reference strain rate calculation
@@ -307,91 +273,86 @@
    l(tid,:,:) = 0d0 ; e(tid,:,:) = 0d0
 
 !                          
-!                 2----4   
-!       +Y        |    |   
-!       |         |    |  
-!       |         |    | 
-!       |         1----3
+!              u(:,1,2)----u(:,2,2)
+!       +Y        |            |   
+!       |         |            |  
+!       |         |            | 
+!       |      u(:,1,1)----u(:,2,1)
 !       |  
 !       ----- +X
 !                          
 
+   !Size of the cell, position in the cell (0-1)
+   h1 = dX1(i1) ; xx = MIN(1d0,MAX(0d0,(X1s-X1(i1))/h1))
+   h2 = dX2(i2) ; yy = MIN(1d0,MAX(0d0,(X2s-X2(i2))/h2))
+
    IF(basicstag == 1) THEN
-   
-   !dVx/dx
-   y1 = Dij(1,1,1,i1,i2  ,1) ;     y3 = Dij(1,1,1,i1+1,i2  ,1)
-   y2 = Dij(1,1,1,i1,i2+1,1) ;     y4 = Dij(1,1,1,i1+1,i2+1,1)
 
-   CALL interp2D(X1s,X2s,i1,i2,y1,y2,y3,y4,l(tid,1,1))
+   DO k = 1, 2 ; DO j = 1, 2
+      u(1,j,k) = Ui(1,1,i1+j-1,i2+k-1,1)
+      u(2,j,k) = Ui(1,2,i1+j-1,i2+k-1,1)
+   END DO ; END DO
 
-   !dVx/dy
-   y1 = Dij(1,1,2,i1,i2  ,1) ;     y3 = Dij(1,1,2,i1+1,i2  ,1)
-   y2 = Dij(1,1,2,i1,i2+1,1) ;     y4 = Dij(1,1,2,i1+1,i2+1,1)
+   !dVi/dx, Vi, dVi/dy
+   g(:,1) = (1d0-yy)*(u(:,2,1)-u(:,1,1)) + yy*(u(:,2,2)-u(:,1,2))
+   v      = (1d0-yy)*u(:,1,1) + yy*u(:,1,2) + xx*g(:,1)
+   g(:,2) = (1d0-xx)*(u(:,1,2)-u(:,1,1)) + xx*(u(:,2,2)-u(:,2,1))
 
-   CALL interp2D(X1s,X2s,i1,i2,y1,y2,y3,y4,l(tid,1,2))
+   g(:,1) = g(:,1)/h1
+   g(:,2) = g(:,2)/h2
 
-   !dVy/dx
-   y1 = Dij(1,2,1,i1,i2  ,1) ;     y3 = Dij(1,2,1,i1+1,i2  ,1)
-   y2 = Dij(1,2,1,i1,i2+1,1) ;     y4 = Dij(1,2,1,i1+1,i2+1,1)
-
-   CALL interp2D(X1s,X2s,i1,i2,y1,y2,y3,y4,l(tid,2,1))
-
-   !dVy/dy
-   y1 = Dij(1,2,2,i1,i2  ,1) ;     y3 = Dij(1,2,2,i1+1,i2  ,1)
-   y2 = Dij(1,2,2,i1,i2+1,1) ;     y4 = Dij(1,2,2,i1+1,i2+1,1)
-
-   CALL interp2D(X1s,X2s,i1,i2,y1,y2,y3,y4,l(tid,2,2))
+   !Divergence at the center of the cell
+   divc = (u(1,2,1)-u(1,1,1)+u(1,2,2)-u(1,1,2))/2d0/h1 + (u(2,1,2)-u(2,1,1)+u(2,2,2)-u(2,2,1))/2d0/h2
+   IF(cartspher == 2) divc = divc + (u(2,1,1)+u(2,2,1)+u(2,1,2)+u(2,2,2))/2d0/(X2(i2)+X2(i2+1))
 
    ELSE
 
-   !dVx/dx at -stepx1/2,-stepx2/2
+   !Nodes shifted by half a cell: Vx along Y, Vy along X
+   CALL halfnodes(X1s,i1,X1,dX1,nx1,x1periodic,ix,w1,hs1)
+   CALL halfnodes(X2s,i2,X2,dX2,nx2,x2periodic,iy,w2,hs2)
 
-   !Modify indexes
-   i1s=i1
-   if(X1s .gt. (X1(i1s)+X1(i1s+1))/2d0) i1s=i1+1
-   if(i1s .lt. 2) i1s=2 ; if(i1s>nx1-1) i1s=nx1-1
-   i2s=i2
-   if(X2s .gt. (X2(i2s)+X2(i2s+1))/2d0) i2s=i2+1
-   if(i2s .lt. 2) i2s=2 ; if(i2s>nx2-1) i2s=nx2-1
+   DO k = 1, 2 ; DO j = 1, 2
+      u(1,j,k) = Ui(1,1,i1+j-1,iy(k),1)
+      u(2,j,k) = Ui(1,2,ix(j),i2+k-1,1)
+   END DO ; END DO
 
-   y1 = Dij(1,1,1,i1s,i2s  ,1) ;     y3 = Dij(1,1,1,i1s+1,i2s  ,1)
-   y2 = Dij(1,1,1,i1s,i2s+1,1) ;     y4 = Dij(1,1,1,i1s+1,i2s+1,1)
+   g(1,1) = ((1d0-w2)*(u(1,2,1)-u(1,1,1)) + w2*(u(1,2,2)-u(1,1,2)))/h1
+   g(1,2) = ((1d0-xx)*(u(1,1,2)-u(1,1,1)) + xx*(u(1,2,2)-u(1,2,1)))/hs2
+   g(2,1) = ((1d0-yy)*(u(2,2,1)-u(2,1,1)) + yy*(u(2,2,2)-u(2,1,2)))/hs1
+   g(2,2) = ((1d0-w1)*(u(2,1,2)-u(2,1,1)) + w1*(u(2,2,2)-u(2,2,1)))/h2
 
-   CALL interpshift2D(X1s,X2s,i1s-1,i2s-1,(X1(i1s)+X1(i1s-1))/2d0,(X2(i2s)+X2(i2s-1))/2d0,y1,y2,y3,y4,l(tid,1,1))
-
-   !dVy/dy at -stepx1/2,-stepx2/2
-
-   y1 = Dij(1,2,2,i1s,i2s  ,1) ;     y3 = Dij(1,2,2,i1s+1,i2s  ,1)
-   y2 = Dij(1,2,2,i1s,i2s+1,1) ;     y4 = Dij(1,2,2,i1s+1,i2s+1,1)
-
-   CALL interpshift2D(X1s,X2s,i1s-1,i2s-1,(X1(i1s)+X1(i1s-1))/2d0,(X2(i2s)+X2(i2s-1))/2d0,y1,y2,y3,y4,l(tid,2,2))
-
-   !dVx/dy at 0,0
-
-   !Modify indexes
-   i1s=i1
-   if(i1s .lt. 1) i1s=1 ; if(i1s>nx1-1) i1s=nx1-1
-   i2s=i2
-   if(i2s .lt. 2) i2s=2 ; if(i2s>nx2-2) i2s=nx2-2
-
-   y1 = Dij(1,1,2,i1s,i2s  ,1) ;     y3 = Dij(1,1,2,i1s+1,i2s  ,1)
-   y2 = Dij(1,1,2,i1s,i2s+1,1) ;     y4 = Dij(1,1,2,i1s+1,i2s+1,1)
-
-   CALL interpshift2D(X1s,X2s,i1s-1,i2s-1,0d0,0d0,y1,y2,y3,y4,l(tid,1,2))
-
-   !dVy/dx at 0,0
-
-   i1s=i1
-   if(i1s .lt. 2) i1s=2 ; if(i1s>nx1-2) i1s=nx1-2
-   i2s=i2
-   if(i2s .lt. 1) i2s=1 ; if(i2s>nx2-1) i2s=nx2-1
-
-   y1 = Dij(1,2,1,i1s,i2s  ,1) ;     y3 = Dij(1,2,1,i1s+1,i2s  ,1)
-   y2 = Dij(1,2,1,i1s,i2s+1,1) ;     y4 = Dij(1,2,1,i1s+1,i2s+1,1)
-
-   CALL interpshift2D(X1s,X2s,i1s-1,i2s-1,0d0,0d0,y1,y2,y3,y4,l(tid,2,1))
+   !Divergence at the center of the cell
+   divc = (Ui(1,1,i1+1,i2,1)-Ui(1,1,i1,i2,1))/h1 + (Ui(1,2,i1,i2+1,1)-Ui(1,2,i1,i2,1))/h2
 
    END IF
+
+   !Polar coordinates: V = R*v(1)*ePhi + v(2)*eR, with v(1) in rad/s and v(2) in m/s
+   IF(cartspher == 2) THEN
+
+      r = X2s
+
+      !Components ePhi,eR of (dV/dPhi)/R
+      g(1,1) = g(1,1) + v(2)/r
+      g(2,1) = g(2,1)/r - v(1)
+      !Components ePhi,eR of dV/dR
+      g(1,2) = r*g(1,2) + v(1)
+
+      !Now in cartesian coordinates
+      q(1,1) =-sin(X1s) ; q(1,2) = cos(X1s)
+      q(2,1) = cos(X1s) ; q(2,2) = sin(X1s)
+
+      g = MATMUL(q,MATMUL(g,TRANSPOSE(q)))
+
+   END IF
+
+   !The interpolated velocity does not conserve the volume in each point of the cell: use the divergence at its center
+   !(0 with ODFTEX, that requires incompressibility)
+   IF(texmod > 0) divc = 0d0
+   dtr = (g(1,1)+g(2,2)-divc)/2d0
+   g(1,1) = g(1,1) - dtr
+   g(2,2) = g(2,2) - dtr
+
+   l(tid,1:2,1:2) = g
 
 !!! strain rate tensor
    e(tid,1,1) = l(tid,1,1) ; e(tid,2,2) = l(tid,2,2)
@@ -602,6 +563,7 @@
    SUBROUTINE rhopt(m,mtk,mpgpa)
 
    USE comvar
+   USE fegrid
    USE omp_lib
 
    IMPLICIT NONE
@@ -635,6 +597,12 @@
    y3 = Pa(1,i1+1,i2,1) ;     y4 = Pa(1,i1+1,i2+1,1)
 
    CALL interp2D(mx1(m),mx2(m),i1,i2,y1,y2,y3,y4,mpa)
+
+   ! 3D model, finite element grid
+   ELSE IF(feactive) THEN
+
+   CALL fe_scalar(fetk,mx1(m),mx2(m),mx3(m),mYY(m),mtk)
+   CALL fe_scalar(fepa,mx1(m),mx2(m),mx3(m),mYY(m),mpa)
 
    ! 3D model
    ELSE

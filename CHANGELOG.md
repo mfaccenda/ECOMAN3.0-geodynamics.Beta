@@ -95,12 +95,22 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
    - runs with a single MPI process
    - aggregates deleted at the start (yin-yang grids) are not processed
    - the unused serial routine `stifftenzsave` has been removed
+   - `eulerian2D.f90`, `eulerian3D.f90`, `loadsave.f90` (2026-12-26): the velocity gradient of an aggregate is computed directly from the velocity at the nodes of its cell, as the derivative of the interpolated velocity that moves the aggregate. The arrays `Dij` and `Ux` have been removed (96 bytes per grid node for each MPI process: with 145^3 nodes, 400 MB instead of 650 MB per process), and the files are loaded up to 3 times faster
+      - the divergence is that of the whole cell (0 with ODFTEX), because the interpolated velocity does not conserve the volume in each point
+      - the results change, more where the grid is coarse: compared with a grid 3 times finer, the mean error of the elastic tensors of the 3D slab cookbook (37 nodes per side) decreases from 32.5% to 21.5% of the anisotropic part. In the 2D convection cookbook, compared with a grid 4 times finer, from 2.9% to 2.3%
+   - `D_REX_M` (2026-12-26): grids with variable spacing along each axis. If the first `vtp` file contains the coordinates of the nodes (`Nodes/gx`, `gy`, `gz`, or `Grid/X1`, `X2`, `X3`) and their spacing is not constant, they are used in place of the regular grid; no new input parameter. Only the relative spacing is used, so units and origin are free: the limits of the grid are those of the `.dat` file. Files without coordinates or with constant spacing give the same results as before
+   - `fegrid.f90` (2026-12-26): new Eulerian grid for global models made of columns of hexahedral finite elements, e.g., the caps of CitcomS. It is active when the `vtp` files contain `Grid/lon`, `Grid/colat`, `Grid/R` and `Grid/dims`; no new input parameter. Velocity, velocity gradient, P, T and Fd of the aggregates are computed from the 8 nodes of their element with linear shape functions, without interpolation to the Yin-Yang grid. Memory: 24 bytes per node for each MPI process. The advection timestep is half of the shortest side of an element divided by the velocity for all the nodes except the fastest ones (less than 1 in 5000), where up to 2 elements can be crossed
 
 - `VIZTOMO` (2026-12-26): results equal to those of the previous version except for rounding errors and for the corrections listed below, and independent of the number of threads. The files of the global cookbook are computed 57 times faster, those of the other cookbooks 15 to 57 times (4 threads, GNU compiler); memory 10 to 40% less. Most of the gain is in the maximum Vp and dVs: without them the files are computed 1.3 to 4 times faster
    - `voigt21.f90` (new): elastic tensors stored as 21 moduli, with the operations on them
    - `lagrangian.f90`: the search of the maximum Vp and dVs is vectorised, parallel, and takes opposite directions once
    - `eulerian.f90`: the interpolation of the aggregates on the nodes, the loops on the grid and the formatting of the specfem3D and PSI files are parallel; the grid cell of an aggregate is found without a search. The log contains the number of empty nodes, not a line for each of them
    - `spo.f90` (also `D_REX_S`): vectorised interaction tensor for the DEM model; the layered model reads one rock database at a time (400 MB less)
+
+Corrections (2026-12-26) in `D_REX_M`, included in the new calculation of the velocity gradient:
+   - 2D models: the velocity gradient was wrong in the cells next to the non-periodic boundaries, because the derivatives normal to the boundary were 0 at the boundary nodes
+   - 2D models in polar coordinates with ODFTEX: the condition of incompressibility was applied to the derivatives along Phi and R of the Cartesian components, which have different units
+   - staggered grids (`basicstag` = 2): the shear components of the velocity gradient were not interpolated between the nodes. In 3D also the velocity was not interpolated in half of each cell, which gave wrong paths of the aggregates
 
 Corrections (2026-12-26) in `VIZTOMO`:
    - `dec.f90` (also `D_REX_S`): symmetry axis of tensors with two equal eigenvalues, such as those of the layered model (STILWE). The axis was wrong or missing for most of the aggregates (70% in the 3D slab cookbook). Tensors without this symmetry give the same results as before
