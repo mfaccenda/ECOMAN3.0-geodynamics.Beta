@@ -50,12 +50,13 @@ SUBROUTINE eulerian_output(dt_str5,cijkl_dir,output_dir)
 
 USE comvar
 USE voigt21
+USE icogrid
 USE hdf5   
 
 IMPLICIT NONE
 
 INTEGER :: i,j,k,i1,i2,i3,m,m1,gi,giref,gijk,ijk,x,y,z,t,zn,yyy
-INTEGER :: yc,zc,dum_int(3),azinum,flag
+INTEGER :: yc,zc,dum_int(3),azinum,flag,nxin(5),ncn
 DOUBLE PRECISION, DIMENSION (3) :: n1,n2,n3,phi_a   
 DOUBLE PRECISION, DIMENSION (3,3) :: acs
 DOUBLE PRECISION, DIMENSION (3,3,3,3) :: cijkl
@@ -95,6 +96,26 @@ INTEGER     ::   error  ! Error flag
 str1=trim(cijkl_dir)
 str2=trim(output_dir)
 
+!Global models: a single icosahedral grid instead of the Yin-Yang grids.
+!nx11 = number of nodes on the sphere, nx31 = 1
+nxin = (/nx11,nx31,nx1ref,nx3ref,nx21/)
+icomod = 0
+IF(yinyang == 2 .AND. icofact > 0d0) icomod = 1
+IF(icomod == 1) THEN
+   yinyang = 1
+   !Nodes along the radius: not closer than the aggregates
+   i = INT((n2last-n2first)/mx2stp + 1d-6) + 1
+   IF(nx21 > MAX(2,i)) THEN
+      nx21 = MAX(2,i)
+      WRITE(*,"(a,i0)") ' Radial node spacing smaller than that of the aggregates: nx21 reduced to ',nx21
+      WRITE(*,*)
+   END IF
+   IF(reflectmod /= 0 .OR. specfem3Dmod > 0 .OR. psitomomod > 0) THEN
+      WRITE(*,"(a)") ' WARNING : reflectmod, specfem3Dmod and psitomomod are not available for the icosahedral grid. Set to 0'
+      reflectmod = 0 ; specfem3Dmod = 0 ; psitomomod = 0
+   END IF
+END IF
+
 yyy=yinyang
 
 IF(nx11 < 2) nx11 = 2 
@@ -122,38 +143,54 @@ IF(dimensions == 2 .AND. replicateZmod > 0 .AND. nx31 == 1) THEN
    stop
 END IF
 
+IF(icomod == 1) THEN
+   !Horizontal spacing of the nodes >= icofact * spacing of the aggregates in all the grid
+   CALL buildico(MAX(1,INT(angico*n2first/(icofact*MAX(mx1stp,mx3stp)) + 1d-6)))
+   !Node nearest to the reference profile
+   phi = n1first + (nx1ref-1)*nstepx1 ; theta = n3first + (nx3ref-1)*nstepx3
+   nx1ref = MAXLOC(sin(theta)*cos(phi)*xico(1,:) + sin(theta)*sin(phi)*xico(2,:) + cos(theta)*xico(3,:),1)
+   nx3ref = 1
+   nx11 = nsico ; nx31 = 1
+   nodenum = nx11*nx21
+   cellnum = ntico*(nx21-1)
+END IF
+
 IF(nodenum > 16777216) write(*,"(a,i10,a)"),' WARNING : nodenum = ',nodenum,' > 2^24 = 16777216. There is an issue with Paraview reading grids with such a large number of nodes from HDF5 files. Decrease the grid resolution' 
 
 !Allocate arrays
 ALLOCATE(Savn(21,nodenum*yyy),Rhon(nodenum*yyy),fsen(nodenum*yyy))
-ALLOCATE(X1(nx11),X2(nx21),X3(nx31))
+ALLOCATE(X1(nx11),X2(nx21),X3(MERGE(nx11,nx31,icomod == 1)))
 
 !Grid coordinates
-DO i=1,nx11
-   X1(i)=n1first + (i-1)*nstepx1
-END DO
-n1last = X1(nx11)
+IF(icomod == 1) THEN
+   X1 = atan2(xico(2,:),xico(1,:))
+   X3 = acos(MAX(-1d0,MIN(1d0,xico(3,:))))
+ELSE
+   DO i=1,nx11
+      X1(i)=n1first + (i-1)*nstepx1
+   END DO
+   n1last = X1(nx11)
+   DO i=1,nx31
+      X3(i)=n3first + (i-1)*nstepx3
+   END DO
+   n3last = X3(nx31)
+END IF
 
 DO i=1,nx21
    X2(i)=n2first + (i-1)*nstepx2
 END DO
 n2last = X2(nx21)
 
-DO i=1,nx31
-   X3(i)=n3first + (i-1)*nstepx3
-END DO
-n3last = X3(nx31)
-
 !Check Eulerian grid if compatible with DREX_S model
 IF(cartspher == 1 .AND. nstepx1 < mx1stp)  WRITE(*,"(a,f12.4,a,f12.4,a)"),' WARNING : nstepx1 = ',nstepx1,' < mx1stp = ',mx1stp,'. Decrease nx11'
-IF(cartspher == 2 .AND. nstepx1*X2(1)*sin(MINVAL(X3)) < mx1stp)  WRITE(*,"(a,f12.4,a,f12.4,a)"),' WARNING : nstepx1 = ',nstepx1*X2(1)*sin(MINVAL(X3)),' < mx1stp = ',mx1stp,'. Decrease nx11'
+IF(cartspher == 2 .AND. icomod == 0 .AND. nstepx1*X2(1)*sin(MINVAL(X3)) < mx1stp)  WRITE(*,"(a,f12.4,a,f12.4,a)"),' WARNING : nstepx1 = ',nstepx1*X2(1)*sin(MINVAL(X3)),' < mx1stp = ',mx1stp,'. Decrease nx11'
 IF(nstepx2 < mx2stp) WRITE(*,"(a,f12.4,a,f12.4,a)"),' WARNING : nstepx2 = ',nstepx2,' < mx2stp = ',mx2stp,'. Decrease nx21'
-IF(reflectmod /= -1 .AND. n1first < i1first*0.9999) WRITE(*,"(a,f12.4,a,f12.4,a)"),' WARNING : n1first = ',n1first,' < i1first = ',i1first,'. Set n1first >= i1first'
-IF(reflectmod /=  1 .AND. n1last  > i1last*1.0001 ) WRITE(*,"(a,f12.4,a,f12.4,a)"),' WARNING : n1last  = ',n1last ,' > i1last  = ',i1last ,'. Set n1last  >= i1last '
+IF(reflectmod /= -1 .AND. n1first < i1first*0.9999 .AND. icomod == 0) WRITE(*,"(a,f12.4,a,f12.4,a)"),' WARNING : n1first = ',n1first,' < i1first = ',i1first,'. Set n1first >= i1first'
+IF(reflectmod /=  1 .AND. n1last  > i1last*1.0001 .AND. icomod == 0) WRITE(*,"(a,f12.4,a,f12.4,a)"),' WARNING : n1last  = ',n1last ,' > i1last  = ',i1last ,'. Set n1last  >= i1last '
 IF(n2first < i2first*0.9999) WRITE(*,"(a,f12.4,a,f12.4,a)"),' WARNING : n2first = ',n2first,' < i2first = ',i2first,'. Set n2first >= i2first'
 IF(n2last  > i2last*1.0001 ) WRITE(*,"(a,f12.4,a,f12.4,a)"),' WARNING : n2last  = ',n2last ,' > i2last  = ',i2last ,'. Set n2last  >= i2last '
 
-IF(dimensions == 3) THEN
+IF(dimensions == 3 .AND. icomod == 0) THEN
    IF(cartspher == 1 .AND. nstepx3 < mx3stp*0.9999)  WRITE(*,"(a,f12.4,a,f12.4,a)"),' WARNING : nstepx3 = ',nstepx3,' < mx3stp = ',mx3stp,'. Decrease nx31'
    IF(cartspher == 2 .AND. nstepx3*X2(1) < mx3stp*0.9999)  WRITE(*,"(a,f12.4,a,f12.4,a)"),' WARNING : nstepx3 = ',nstepx3*X2(1),' < mx3stp = ',mx3stp,'. Decrease nx31'
    IF(reflectmod /= -3 .AND. n3first < i3first*0.9999) WRITE(*,"(a,f12.4,a,f12.4,a)"),' WARNING : n3first = ',n3first,' < i3first = ',i3first,'. Set n3first >= i3first'
@@ -175,7 +212,16 @@ if(cartspher==1) then
    write(*,'(a,f12.4,a,f12.4,a)') ' Z min = ',n3first/1d3,'; Z max = ',n3last/1d3,' (km)'
    print *
 end if
-if(cartspher==2) then
+if(icomod==1) then
+   write(*,'(a,i0,a,i0)',advance='no') ' Icosahedral grid with number of nodes: Sphere = ',nx11,', Depth = ',nx21
+   write(*,'(a,i0)') ', Number of cells = ',cellnum 
+   print *
+   write(*,'(a,f8.3,a,f8.3,a)') ' Horizontal spacing: ',angico/nico/deg2rad,' (min) to ',1.22d0*angico/nico/deg2rad,' (max) degrees'
+   write(*,'(a,1PE11.4,a,1PE11.4)') ' Minimum spacing at the bottom of the grid = ',angico/nico*n2first,'; aggregates = ',MAX(mx1stp,mx3stp)
+   write(*,'(a,1PE11.4,a,1PE11.4)') ' Radial spacing = ',nstepx2,'; aggregates = ',mx2stp
+   write(*,'(a,f10.2,a,f10.2,a)') ' Radius min = ',n2first/1d3,    '; Radius max = ',n2last/1d3,' (km)'
+   print *
+else if(cartspher==2) then
    write(*,'(a,i0,a,i0,a,i0)',advance='no') ' Tomographic grid with number of nodes: Long = ',nx11,', Depth = ',nx21,', Colat = ',nx31
    write(*,'(a,i0)') ', Number of cells = ',cellnum 
    print *
@@ -238,7 +284,11 @@ END IF
 
 
 !!! Interpolate aggregates elastic tensor to the tomographic model grid by (bi-/tri-)linear interpolation
-CALL mark2node
+IF(icomod == 1) THEN
+   CALL mark2ico
+ELSE
+   CALL mark2node
+END IF
 
 !The aggregates are not used anymore: free memory for the grid
 DEALLOCATE(mx1,mx2,mx3,mYY,rho,ln_fse,Sav)
@@ -1003,6 +1053,7 @@ IF(azimod .NE. 0) THEN
          yyy = (gi-1)/nodenum + 1
          i1  = MOD(gi-1,y) + 1
          i3  = MOD(gi-1,nodenum)/z + 1
+         IF(icomod == 1) i3 = i1
 
          IF(yyy == 2) CALL yin2yang(X1(i1),X3(i3),lr,cr)
 
@@ -1085,11 +1136,14 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. azimod > 0) THEN
    !3D grid 
    IF(dimensions == 3 .OR. (replicateZmod > 0 .AND. nx31 > 1)) THEN
 
-   ALLOCATE(vertices(3,nodenum),connectivity(8,cellnum))
+   !Hexahedra, or prisms for the icosahedral grid
+   ncn = 8
+   IF(icomod == 1) ncn = 6
+   ALLOCATE(vertices(3,nodenum),connectivity(ncn,cellnum))
 
    !$omp parallel & 
    !$omp shared(vertices,X1,X2,X3) &
-   !$omp private(i1,i2,i3,gi) &    
+   !$omp private(i1,i2,i3,gi,k) &    
    !$omp firstprivate(cartspher,x,y,z,nx11,nx21,nx31)
    !$omp do collapse(2) schedule(guided)
    DO i3=1,nx31
@@ -1103,9 +1157,11 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. azimod > 0) THEN
          vertices(2,gi)=X2(i2);
          vertices(3,gi)=X3(i3);
       ELSE IF(cartspher == 2) THEN
-         vertices(1,gi)=X2(i2)*sin(X3(i3))*cos(X1(i1))
-         vertices(2,gi)=X2(i2)*sin(X3(i3))*sin(X1(i1))
-         vertices(3,gi)=X2(i2)*cos(X3(i3))
+         k = i3
+         IF(icomod == 1) k = i1
+         vertices(1,gi)=X2(i2)*sin(X3(k))*cos(X1(i1))
+         vertices(2,gi)=X2(i2)*sin(X3(k))*sin(X1(i1))
+         vertices(3,gi)=X2(i2)*cos(X3(k))
       END IF
 
    END DO;END DO;END DO
@@ -1113,6 +1169,18 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. azimod > 0) THEN
    !$omp end parallel
 
    !Cells' connectivity     
+   IF(icomod == 1) THEN
+
+      !$omp parallel do schedule(static) private(i1,i2,gi)
+      DO i2=1,nx21-1 ; DO i1=1,ntico
+         gi = i1 + (i2-1)*ntico
+         connectivity(1:3,gi) = trico(:,i1) - 1 + (i2-1)*y
+         connectivity(4:6,gi) = trico(:,i1) - 1 + i2*y
+      END DO ; END DO
+      !$omp end parallel do
+
+   ELSE
+
    !$omp parallel & 
    !$omp shared(connectivity) &
    !$omp private(i1,i2,i3,gi) &    
@@ -1136,10 +1204,12 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. azimod > 0) THEN
    !$omp end do
    !$omp end parallel
 
+   END IF
+
    dum_int(1)=3
    dum_int(2)=nodenum
    CALL loadsave_double(0,2,file_id,dum_int(1:2),H5T_NATIVE_DOUBLE,vertices,'vertices',1)
-   dum_int(1)=8
+   dum_int(1)=ncn
    dum_int(2)=cellnum
    CALL loadsave_integer(0,2,file_id,dum_int(1:2),H5T_NATIVE_INTEGER,connectivity,'connectivity',1)
 
@@ -1198,7 +1268,7 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. azimod > 0) THEN
 
       CALL loadsave_double(0,1,file_id,nx11,H5T_NATIVE_DOUBLE, X1,'X1',1) ! x axis
       CALL loadsave_double(0,1,file_id,nx21,H5T_NATIVE_DOUBLE, X2,'X2',1) ! y axis
-      CALL loadsave_double(0,1,file_id,nx31,H5T_NATIVE_DOUBLE, X3,'X3',1) ! z axis
+      CALL loadsave_double(0,1,file_id,MERGE(nx11,nx31,icomod == 1),H5T_NATIVE_DOUBLE, X3,'X3',1) ! z axis
       CALL loadsave_double(0,1,file_id,nodenum,H5T_NATIVE_DOUBLE,Rhon(1:nodenum),'Rho',1)
       CALL loadsave_double(0,1,file_id,nodenum,H5T_NATIVE_DOUBLE,Vp(1:nodenum),'Vp',1)
       CALL loadsave_double(0,1,file_id,nodenum,H5T_NATIVE_DOUBLE,Vs(1:nodenum),'Vs',1)
@@ -1275,8 +1345,13 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. (dimensions == 2 .A
    !3D grid 
    IF(dimensions == 3 .OR. (dimensions == 2 .AND. replicateZmod > 0 .AND. nx31 > 1)) THEN
 
+   IF(icomod == 1) THEN
+   WRITE(19,'(a,i0,a)') '         <Topology Type="Wedge" NumberOfElements="',cellnum,'">'
+   WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" DataType="Int"  Dimensions="',cellnum,' 6">eulerian',dt_str5,'.h5:/connectivity</DataItem>'
+   ELSE
    WRITE(19,'(a,i0,a)') '         <Topology Type="Hexahedron" NumberOfElements="',cellnum,'">'
    WRITE(19,'(a,i0,a,a,a)') '            <DataItem Format="HDF" DataType="Int"  Dimensions="',cellnum,' 8">eulerian',dt_str5,'.h5:/connectivity</DataItem>'
+   END IF
    WRITE(19,'(a)') '         </Topology>'
 
    WRITE(19,'(a)') '         <Geometry Type="XYZ">'
@@ -1658,6 +1733,7 @@ IF(dimensions == 3 .AND. azimod > 0) THEN
       i1  = MOD(gi-1,y) + 1
       i2  = MOD(gi-1,z)/y + 1
       i3  = MOD(gi-1,nodenum)/z + 1
+      IF(icomod == 1) i3 = i1
 
       IF(cartspher == 1) THEN
          xyz(1,k) = X1(i1)
@@ -1768,6 +1844,10 @@ IF(dimensions == 3 .AND. azimod > 0) THEN
 10 END IF
 
 DEALLOCATE(Savn,Rhon,fsen,X1,X2,X3)
+IF(icomod == 1) DEALLOCATE(xico,trico,nodico)
+
+!Values of the input file, for the next file
+nx11 = nxin(1) ; nx31 = nxin(2) ; nx1ref = nxin(3) ; nx3ref = nxin(4) ; nx21 = nxin(5)
 
 END SUBROUTINE eulerian_output 
 
@@ -2080,6 +2160,140 @@ END IF
 !End Boundary nodes of Yin-Yang grid
 
 END SUBROUTINE mark2node
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! subroutine mark2ico, as mark2node for the icosahedral grid: linear     !!!
+!!! interpolation in the 6 nodes of the prism that contains the aggregate  !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+SUBROUTINE mark2ico
+
+USE comvar
+USE voigt21
+USE icogrid
+
+IMPLICIT NONE
+
+INTEGER :: i,j,k,ii,m,gi,col,nempty,nwarn
+INTEGER, DIMENSION(:), ALLOCATABLE :: ilay,first,list
+! ilay = layer of cells that contains the aggregate (0 = outside of the grid)
+! list = aggregates sorted by layer; first = position of the first one of each layer
+INTEGER, DIMENSION(:,:), ALLOCATABLE :: nod
+DOUBLE PRECISION :: lr,cr,lr1,cr1,wr
+DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: wt
+DOUBLE PRECISION, DIMENSION(:,:), ALLOCATABLE :: w
+! nodes of the triangle and weights; w(4) = normalised radial distance
+
+ALLOCATE(ilay(marknum),nod(3,marknum),w(4,marknum),first(nx21),list(marknum),wt(nodenum))
+
+!!! Find the cell that contains each aggregate
+!$omp parallel do schedule(static) private(m,lr,cr,lr1,cr1,i)
+DO m = 1,marknum
+
+   ilay(m) = 0
+   IF(Sav(v11,m) <= 0d0 .OR. Sav(v11,m) >= 1d4) CYCLE
+   IF(mx2(m) < n2first .OR. mx2(m) > n2last) CYCLE
+
+   lr = mx1(m) ; cr = mx3(m)
+   IF(mYY(m) == 2) THEN
+      CALL yin2yang(lr,cr,lr1,cr1)
+      lr = lr1 ; cr = cr1
+   END IF
+
+   CALL locateico((/sin(cr)*cos(lr),sin(cr)*sin(lr),cos(cr)/),nod(:,m),w(1:3,m))
+   CALL upperleft(X2,nx21,nstepx2,mx2(m),i)
+   w(4,m) = MAX(0d0,MIN(1d0,(mx2(m)-X2(i))/(X2(i+1)-X2(i))))
+   ilay(m) = i
+
+END DO
+!$omp end parallel do
+
+!!! Sort the aggregates by layer (counting sort)
+first = 0
+DO m = 1,marknum
+   IF(ilay(m) > 0) first(ilay(m)+1) = first(ilay(m)+1) + 1
+END DO
+first(1) = 1
+DO i = 2,nx21
+   first(i) = first(i) + first(i-1)
+END DO
+DO m = 1,marknum
+   IF(ilay(m) > 0) THEN
+      list(first(ilay(m))) = m
+      first(ilay(m)) = first(ilay(m)) + 1
+   END IF
+END DO
+DO i = nx21,2,-1
+   first(i) = first(i-1)
+END DO
+first(1) = 1
+
+!!! Interpolate to the nodes
+!Layers processed at the same time never share a node.
+!The result does not depend on the number of threads
+!$omp parallel private(i,j,k,ii,m,gi,wr)
+
+!$omp do schedule(static)
+DO gi = 1,nodenum
+   Savn(:,gi) = 0d0 ; Rhon(gi) = 0d0 ; fsen(gi) = 0d0 ; wt(gi) = 0d0
+END DO
+!$omp end do
+
+DO col = 1,2
+   !$omp do schedule(dynamic)
+   DO i = col,nx21-1,2
+      DO ii = first(i),first(i+1)-1
+         m = list(ii)
+         DO j = 1,6
+            IF(j <= 3) THEN
+               gi = nod(j,m) + (i-1)*nx11
+               wr = w(j,m)*(1d0-w(4,m))
+            ELSE
+               gi = nod(j-3,m) + i*nx11
+               wr = w(j-3,m)*w(4,m)
+            END IF
+            !$omp simd
+            DO k = 1,21
+               Savn(k,gi) = Savn(k,gi) + Sav(k,m)*wr
+            END DO
+            Rhon(gi) = Rhon(gi) + rho(m)*wr
+            fsen(gi) = fsen(gi) + ln_fse(m)*wr
+            wt(gi)   = wt(gi)   + wr
+         END DO
+      END DO
+   END DO
+   !$omp end do
+END DO
+
+!$omp end parallel
+
+!!! Normalization
+nempty = 0 ; nwarn = 0
+!$omp parallel do schedule(static) reduction(+:nempty,nwarn)
+DO gi = 1,nodenum
+   IF(wt(gi) > 0d0) THEN
+      Savn(:,gi) = Savn(:,gi)/wt(gi)
+      Rhon(gi) = Rhon(gi)/wt(gi)
+      fsen(gi) = fsen(gi)/wt(gi)
+      IF(Savn(v11,gi) > 1500d0 .OR. Rhon(gi) < 100d0) nwarn = nwarn + 1
+   ELSE
+      nempty = nempty + 1
+   END IF
+END DO
+!$omp end parallel do
+
+IF(nempty > 0) THEN
+   write(*,'(a,i0,a,i0)') ' Empty nodes: ',nempty,' of ',nodenum
+   write(*,*)
+END IF
+IF(nwarn > 0) THEN
+   write(*,'(a,i0)') ' WARNING: nodes with C11 > 1500 GPa or density < 100 kg/m3: ',nwarn
+   write(*,*)
+END IF
+
+DEALLOCATE(ilay,nod,w,first,list,wt)
+
+END SUBROUTINE mark2ico
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! P- and S-wave moduli along the direction of the incoming wave (qhat)   !!!

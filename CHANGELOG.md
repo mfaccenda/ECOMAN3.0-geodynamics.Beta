@@ -115,6 +115,12 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
    - `eulerian.f90`: the interpolation of the aggregates on the nodes, the loops on the grid and the formatting of the specfem3D and PSI files are parallel; the grid cell of an aggregate is found without a search. The log contains the number of empty nodes, not a line for each of them
    - `spo.f90` (also `D_REX_S`): vectorised interaction tensor for the DEM model; the layered model reads one rock database at a time (400 MB less)
 
+- `VIZTOMO` (2026-12-26): new icosahedral grid for the Eulerian fields of global models (`icogrid.f90`, new), in place of the Yin-Yang grids. It is a single closed mesh with almost uniform node spacing, without overlaps or boundaries, written in one file (`eulerian*.h5`, cells of type Wedge; no `eulerianY*.h5`)
+   - it is selected with the new input variable `icofact`, in the line after `nx31`: ratio (>= 1) between the horizontal node spacing and the aggregate spacing in `D_REX_M`, read from the `Cijkl` file. `icofact` = 1 gives the finest grid allowed. With `icofact` = 0, or without this line (input files of previous versions), the Yin-Yang grids are used as before
+   - the grid is never finer than the aggregates: the shortest horizontal distance between nodes, measured at the bottom of the grid, is >= `icofact` * the aggregate spacing, and `nx21` is reduced if the radial spacing is smaller than that of the aggregates. The longest distance is 1.22 times the shortest
+   - axis 2 is used as before, axes 1 and 3 are ignored. The PSI and specfem3D files, and `reflectmod`, need the regular grids: they are not available when `icofact` > 0, with a warning
+   - the mean Vp and Vs used for `dVp` and `dVs` (`dvpvsmod` = 1) are computed on the whole sphere, not only on the Yin grid
+
 Corrections (2026-12-26) in `D_REX_M`, included in the new calculation of the velocity gradient:
    - 2D models: the velocity gradient was wrong in the cells next to the non-periodic boundaries, because the derivatives normal to the boundary were 0 at the boundary nodes
    - 2D models in polar coordinates with ODFTEX: the condition of incompressibility was applied to the derivatives along Phi and R of the Cartesian components, which have different units

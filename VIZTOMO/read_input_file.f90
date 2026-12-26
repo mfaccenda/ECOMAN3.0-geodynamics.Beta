@@ -130,6 +130,19 @@
    call read_par_double(15,n3first)  
    call read_par_double(15,n3last)  
    call read_par_int(15,nx31)
+   !This line is missing in the input files of previous versions: use the Yin-Yang grids
+   call read_par_char(15,str)
+   IF(INDEX(str,'icofact') > 0) THEN
+      read(str,*) icofact
+      !The grid cannot be finer than the aggregates
+      IF(icofact > 0d0 .AND. icofact < 1d0) THEN
+         write(*,"(a)") ' WARNING : icofact < 1. Set icofact = 1'
+         icofact = 1d0
+      END IF
+   ELSE
+      icofact = 0d0
+      BACKSPACE(15)
+   END IF
 
    call read_par_int(15,vpvsmod)
    call read_par_int(15,dvpvsmod)
@@ -158,6 +171,7 @@
       write(*,*)
       write(*,"(a)"),' EULERIAN GRIDDING AND VISUALIZATION IS ACTIVE'
       write(*,*)
+      if(icofact > 0d0) write(*,"(a,f6.2,a)"),' icofact :     ',icofact,' (only for global models)'
       write(*,"(a,i1)"),' vpvsmod :         ',vpvsmod
       if(vpvsmod == 2) write(*,"(a,f6.2,a,f6.2,a,f6.2,a)"),' cosx1 = ',cosx1,', cosx2 = ',cosx2,', cosx3 = ',cosx3,' (deg)'
       write(*,"(a,i1)"),' dvpvsmod :        ',dvpvsmod

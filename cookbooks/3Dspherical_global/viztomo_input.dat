@@ -49,6 +49,10 @@
 137.0d0  # n3last : (Z,Colat)max
      51  # nx31: number of nodes  
 
+# Global models (yinyang = 2): horizontal node spacing / aggregate spacing in D_REX_M (>= 1) of the
+# icosahedral grid. 0 = Yin-Yang grids set with axes 1 and 3, needed for the PSI and specfem3D files
+  0.0d0  # icofact
+
       1  # vpvsmod:      Vp, Vs (1) isotropic or (2) along the cosx1,cosx2,cosx3 direction
       1  # dvpvsmod:     dVp,dVs with respect to (1) horizontally averaged Vp,Vs or (2) vertical reference profile
       0  # zoeppritzmod: Vp, Vs (1) isotropic or (2) along the cosx1,cosx2,cosx3 direction 

@@ -61,6 +61,8 @@
    INTEGER :: nodenum,cellnum !! number of nodes,cells  
    INTEGER :: nx1ref,nx3ref !! horizontal plane indexes for reference Vp, Vs, rho profile
    INTEGER :: nx11, nx21, nx31 !! Number of nodes of the velocity model
+   INTEGER :: icomod !! 1 = icosahedral grid instead of the Yin-Yang grids. X1,X3 = longitude and colatitude of each node of the sphere
+   DOUBLE PRECISION :: icofact !! node spacing of the icosahedral grid / aggregate spacing (0 = Yin-Yang grids)
    DOUBLE PRECISION :: nstepx1, nstepx2, nstepx3
    DOUBLE PRECISION :: n1first,n2first,n3first,n1last,n2last,n3last
    !New Tomographic grid
