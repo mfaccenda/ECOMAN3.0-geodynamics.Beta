@@ -56,7 +56,7 @@ USE hdf5
 
 IMPLICIT NONE
 
-INTEGER :: i,j,k,i1,i2,i3,m,m1,gi,giref,gijk,ijk,x,y,z,t,zn,yyy
+INTEGER :: i,j,k,i1,i2,i3,m,m1,gi,giref,gijk,ijk,x,y,z,t,yyy
 INTEGER :: yc,zc,dum_int(3),azinum,flag,nxin(5),ncn
 DOUBLE PRECISION, DIMENSION (3) :: n1,n2,n3,phi_a   
 DOUBLE PRECISION, DIMENSION (3,3) :: acs
@@ -81,6 +81,9 @@ DOUBLE PRECISION :: model_radius_km, long_origin_deg, lat_origin_deg, rotation_f
 DOUBLE PRECISION :: dlon_deg, dlat_deg, delevation_km
 DOUBLE PRECISION :: midlon,midlat,middepth,X1s,X2s,X3s
 DOUBLE PRECISION, DIMENSION (6,6) :: C6,Savn0
+!Weights of the nodes in the averages at each depth
+DOUBLE PRECISION :: wtot
+DOUBLE PRECISION, DIMENSION(:,:,:), ALLOCATABLE :: wref
 !Lines of the text files
 INTEGER :: n
 CHARACTER (260), DIMENSION(:), ALLOCATABLE :: line1
@@ -394,26 +397,42 @@ IF(reflectmod /= 0) THEN
 END IF
 !END Reflect aggregates
 
+!Weights of the nodes in the averages at each depth.
+!Yin-Yang grids: area of the node, 0 for the nodes of the Yang grid falling in the Yin grid domain
+ALLOCATE(wref(nx11,nx31,yinyang))
+wref = 1d0
+IF(yinyang == 2) THEN
+   DO i3=1,nx31
+   DO i1=1,nx11
+      wref(i1,i3,:) = sin(X3(i3))
+      CALL yin2yang(X1(i1),X3(i3),lr,cr)
+      IF(lr>X1(1) .AND. lr<X1(nx11) .AND. cr>X3(1) .AND. cr<X3(nx31)) wref(i1,i3,2) = 0d0
+   END DO
+   END DO
+END IF
+
 !Find the average density and elastic tensor at each depth
 ALLOCATE(Rhoref(nx21),Vpref(nx21),Vsref(nx21),Savref(21,nx21))
 
-!$omp parallel do schedule(static) private(i1,i2,i3,gi,zn,PwaveMod,SwaveMod)
+!$omp parallel do schedule(static) private(yyy,i1,i2,i3,gi,wtot,PwaveMod,SwaveMod)
 DO i2=1,nx21
    Rhoref(i2)=0d0
    Savref(:,i2)=0d0
-   zn=0
+   wtot=0d0
+   DO yyy=1,yinyang
    DO i1=1,nx11
    DO i3=1,nx31
-      gi = i1 + (i2-1)*y + (i3-1)*z
+      gi = nodenum*(yyy-1) + i1 + (i2-1)*y + (i3-1)*z
       IF(Rhon(gi) > 0) THEN
-         Rhoref(i2)= Rhoref(i2) + Rhon(gi)
-         Savref(:,i2)= Savref(:,i2) + Savn(:,gi)
-         zn=zn+1
+         Rhoref(i2)= Rhoref(i2) + Rhon(gi)*wref(i1,i3,yyy)
+         Savref(:,i2)= Savref(:,i2) + Savn(:,gi)*wref(i1,i3,yyy)
+         wtot=wtot+wref(i1,i3,yyy)
       END IF
    END DO
    END DO
-   Rhoref(i2)=Rhoref(i2)/REAL(zn)
-   Savref(:,i2)=Savref(:,i2)/REAL(zn)
+   END DO
+   Rhoref(i2)=Rhoref(i2)/wtot
+   Savref(:,i2)=Savref(:,i2)/wtot
 
    PwaveMod = 0d0; SwaveMod = 0d0
    !Set isotropic elastic tensor
@@ -723,23 +742,25 @@ IF(vpvsmod > 0 ) THEN
    !Find the average Vp and Vs velocities at each depth
    !This is needed again if vpvsmod = 2 and Vp,Vs are not isotropic
 
-   !$omp parallel do schedule(static) private(i1,i2,i3,gi,zn)
+   !$omp parallel do schedule(static) private(yyy,i1,i2,i3,gi,wtot)
    DO i2=1,nx21
       Vpref(i2)=0d0
       Vsref(i2)=0d0
-      zn=0
+      wtot=0d0
+      DO yyy=1,yinyang
       DO i1=1,nx11
       DO i3=1,nx31
-         gi = i1 + (i2-1)*y + (i3-1)*z
+         gi = nodenum*(yyy-1) + i1 + (i2-1)*y + (i3-1)*z
          IF(Rhon(gi) > 0) THEN
-            Vpref(i2)= Vpref(i2) + Vp(gi)
-            Vsref(i2)= Vsref(i2) + Vs(gi)
-            zn=zn+1
+            Vpref(i2)= Vpref(i2) + Vp(gi)*wref(i1,i3,yyy)
+            Vsref(i2)= Vsref(i2) + Vs(gi)*wref(i1,i3,yyy)
+            wtot=wtot+wref(i1,i3,yyy)
          END IF
       END DO
       END DO
-      Vpref(i2)=Vpref(i2)/REAL(zn)
-      Vsref(i2)=Vsref(i2)/REAL(zn)
+      END DO
+      Vpref(i2)=Vpref(i2)/wtot
+      Vsref(i2)=Vsref(i2)/wtot
    END DO
    !$omp end parallel do
 
@@ -792,7 +813,7 @@ IF(vpvsmod > 0 ) THEN
 END IF
 !End vpvsmod
 
-DEALLOCATE(Rhoref,Savref,Vpref,Vsref)
+DEALLOCATE(Rhoref,Savref,Vpref,Vsref,wref)
 
 IF(zoeppritzmod .NE. 0) THEN
    
