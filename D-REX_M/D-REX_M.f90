@@ -685,7 +685,6 @@
    SUBROUTINE forwardLPOadvection2D(ncyc)
 
    USE comvar
-   USE fabstore, ONLY : dsmerge
    USE omp_lib
 
    IMPLICIT NONE
@@ -749,7 +748,7 @@
 50    END IF
 
       !Apply the accumulated strain increments before a change of rocktype
-      IF(dsmerge > 0d0 .AND. INT(mrtYY(m,ncyc+1,1)) /= rocktype(m)) CALL strain_flush(m)
+      IF(INT(mrtYY(m,ncyc+1,1)) /= rocktype(m)) CALL strain_flush(m)
 
       !New position for next timestep
       CALL next_position(m,ncyc)
@@ -779,7 +778,6 @@
    SUBROUTINE forwardLPOadvection3D(ncyc)
 
    USE comvar
-   USE fabstore, ONLY : dsmerge
    USE omp_lib
 
    IMPLICIT NONE
@@ -843,7 +841,7 @@
 50    END IF
 
       !Apply the accumulated strain increments before a change of rocktype
-      IF(dsmerge > 0d0 .AND. INT(mrtYY(m,ncyc+1,1)) /= rocktype(m)) CALL strain_flush(m)
+      IF(INT(mrtYY(m,ncyc+1,1)) /= rocktype(m)) CALL strain_flush(m)
 
       !New position for next timestep
       CALL next_position(m,ncyc)
@@ -868,19 +866,17 @@
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! Update all fabrics with the accumulated strain increments   !!
-!!! (option dsmerge > 0)                                        !!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    SUBROUTINE strain_flush_all
 
    USE comvar
-   USE fabstore, ONLY : dsmerge
 
    IMPLICIT NONE
 
    INTEGER :: m
 
-   IF(dsmerge <= 0d0 .OR. fsemod > 0 .OR. texmod > 0) RETURN
+   IF(fsemod > 0 .OR. texmod > 0) RETURN
 
    !$omp parallel do schedule(dynamic,16) private(m)
    DO m = 1 , marknum

@@ -90,9 +90,9 @@
 !!! Compute fabric for both phases for upper mantle aggregates   
    lpo = texmod == 0 .AND. fsemod == 0 .AND. rocktype(m) /= 3
 
-!!! Option: accumulate small strain increments
-   IF(lpo .AND. dsmerge > 0d0) THEN
-      IF(dt*epsnot(tid) <= 1d-2) THEN
+!!! Accumulate small strain increments
+   IF(lpo .AND. accumulate) THEN
+      IF(dt*epsnot(tid) <= dsmax) THEN
          CALL strain_accumulate
          RETURN
       END IF
@@ -105,7 +105,7 @@
    IF(minor) CALL fab_get(2,m,qen,fen)
 
 !! time stepping for LPO calculation
-   dt_straintot = MIN(dt,1d-2/epsnot(tid))
+   dt_straintot = MIN(dt,dsmax/epsnot(tid))
 
 !! number of iterations in the LPO loop
    N_strain = NINT(dt/dt_straintot)
@@ -265,7 +265,7 @@
       ELSE
 
          ds = dt*fractdisl*epsnot(tid)
-         IF(acstr(m) > 0d0 .AND. acstr(m)+ds > dsmerge) CALL strain_flush(m)
+         IF(acstr(m) > 0d0 .AND. acstr(m)+ds > dsmax) CALL strain_flush(m)
          acL(:,:,m) = acL(:,:,m) + ll*dt*fractdisl
          acstr(m) = acstr(m) + ds
 
@@ -301,7 +301,7 @@
    END SUBROUTINE strain
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! Update the fabric with the accumulated strain increments (dsmerge > 0) !!!
+!!! Update the fabric with the accumulated strain increments               !!!
 !!! To be called before rocktype(m) changes and before using the fabric    !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
@@ -318,7 +318,7 @@
    REAL(wk) :: ew(6),om(3),p(1,4),q(size,4),f(size)
    LOGICAL :: rot
 
-   IF(dsmerge <= 0d0) RETURN
+   IF(.NOT. accumulate) RETURN
    rot = ANY(acrot(2:4,m) /= 0d0)
    IF((acstr(m) <= 0d0 .AND. .NOT. rot) .OR. rocktype(m) > 5 .OR. rocktype(m) == 3) RETURN
 

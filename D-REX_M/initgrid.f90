@@ -348,13 +348,12 @@
    endif
 
    ALLOCATE(mx1(marknum),mx2(marknum),mx3(marknum),mYY(marknum),rocktype(marknum),rho(marknum))
-   !Options set by environment variables (see fabric.f90 and module.f90)
+   !Option set by an environment variable (see module.f90)
    trajmode = trajmode0 ; IF(yy == 2) trajmode = 0
    CALL GET_ENVIRONMENT_VARIABLE('DREX_TRAJ',str,i,j) ; IF(j == 0 .AND. i > 0) READ(str,*) k
    IF(j == 0 .AND. i > 0 .AND. yy == 1) trajmode = k
-   CALL GET_ENVIRONMENT_VARIABLE('DREX_DSMERGE',str,i,j) ; IF(j == 0 .AND. i > 0) READ(str,*) dsmerge
    if ( rankMPI .eq. 1 ) then
-      write(*,'(a,i2,a,1es10.2)') ' Storage of trajectories: ',trajmode,' ; strain increments merged up to ',dsmerge
+      write(*,'(a,i2)') ' Storage of trajectories: ',trajmode
       write(*,*)
    endif
 
@@ -482,10 +481,10 @@
       if ( rankMPI .eq. 1 ) CALL init_orientations(drexlpoinitmod,size3,size,acs0)
       CALL MPI_BCAST(acs0,9*size,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,errMPI)
 
-      CALL fab_init(marknum,size,acs0)
+      CALL fab_init(marknum,size,acs0,.TRUE.)
       CALL fab_setup(size,tau,stressexp,lambda,Mob,chi,Xol)
 
-      memmark = memmark + 2d0*marknum*fab_words(size)
+      memmark = memmark + marknum*(2d0*fab_words(size) + 14d0) !fabrics, acL, acstr and acrot
 
    ELSE
 

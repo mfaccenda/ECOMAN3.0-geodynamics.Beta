@@ -690,9 +690,12 @@
    REAL(wk), ALLOCATABLE, SAVE :: q0(:,:)      ! initial orientations
    INTEGER, SAVE :: ncr = 0                    ! crystals per phase
 
-   !!! Option of D-REX_M (environment variable DREX_DSMERGE): consecutive strain increments of an aggregate are
-   !!! added until they reach dsmerge, and only then the fabric is updated. 0 = update at every cycle
-   DOUBLE PRECISION, SAVE :: dsmerge = 0d0
+   !!! Maximum strain increment of a fabric update
+   DOUBLE PRECISION, PARAMETER :: dsmax = 1d-2
+
+   !!! D-REX_M: consecutive strain increments of an aggregate are added until they reach dsmax, and only then the
+   !!! fabric is updated. D-REX_S updates the fabric at every step, because its steps are already equal to dsmax
+   LOGICAL, SAVE :: accumulate = .FALSE.
    DOUBLE PRECISION, ALLOCATABLE, SAVE :: acL(:,:,:),acstr(:),acrot(:,:)  ! displacement gradient, strain, rotation
 
    INTEGER, PARAMETER :: ioff = 2**19
@@ -700,14 +703,16 @@
 
    CONTAINS
 
-   SUBROUTINE fab_init(nmark,n,acs0)
+   SUBROUTINE fab_init(nmark,n,acs0,acc)
 
    INTEGER, INTENT(IN) :: nmark,n
    DOUBLE PRECISION, INTENT(IN) :: acs0(n,3,3)
+   LOGICAL, INTENT(IN) :: acc   ! accumulate the strain increments
 
    ncr = n
+   accumulate = acc
    ALLOCATE(q0(n,4),fab(2,nmark))
-   IF(dsmerge > 0d0) THEN
+   IF(accumulate) THEN
       ALLOCATE(acL(3,3,nmark),acstr(nmark),acrot(4,nmark))
       acL = 0d0 ; acstr = 0d0 ; acrot = 0d0 ; acrot(1,:) = 1d0
    END IF
@@ -727,7 +732,7 @@
    INTEGER, INTENT(IN) :: m
    IF(ALLOCATED(fab(1,m)%b)) DEALLOCATE(fab(1,m)%b)
    IF(ALLOCATED(fab(2,m)%b)) DEALLOCATE(fab(2,m)%b)
-   IF(dsmerge > 0d0) THEN
+   IF(accumulate) THEN
       acL(:,:,m) = 0d0 ; acstr(m) = 0d0 ; acrot(:,m) = (/ 1d0,0d0,0d0,0d0 /)
    END IF
    END SUBROUTINE fab_reset

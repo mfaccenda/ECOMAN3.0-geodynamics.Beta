@@ -579,7 +579,7 @@
 
       CALL init_orientations(drexlpoinitmod,size3,size,acs0)
 
-      CALL fab_init(1,size,acs0)
+      CALL fab_init(1,size,acs0,.FALSE.)
       CALL fab_setup(size,tau,stressexp,lambda,Mob,chi,Xol)
 
    ELSE
