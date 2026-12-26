@@ -74,7 +74,7 @@
       0 # reflectmod (when active, reflect the aggregates with respect to the indicated axis; e.g., when  = 1, then reflect with respect to X axis; if eulerianmod is active, then need to double the domain)
       0  # replicateZmod (when active, replicate the 2D tomographic model along the Z (Colat) direction)
       0  # specfem3Dmod (when active, print elastic tensors to txt file to be used as an input by Specfem3D)
-      0  # psimod (when active, print elastic tensors to txt file to be used as an input by PSI)  
+      0  # psitomomod (when active, print elastic tensors to txt file to be used as an input by PSI)  
 
 # E) COMPARISON WITH TOMOGRAPHY MODELS (only global models with icofact >= 1; these lines can be omitted)
 # S-wave anomaly, radial and azimuthal anisotropy filtered to the lateral resolution of tomography models.
