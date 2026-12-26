@@ -223,6 +223,13 @@ END SUBROUTINE read_infos
    write(*,'(a,a)'),' ',trim(filename)
    write(*,*)
          
+   INQUIRE(FILE=filename,EXIST=link_exists)
+   IF(.NOT. link_exists) THEN
+      write(*,'(2a)') ' ERROR : file not found: ',trim(filename)
+      write(*,'(a)')  ' Check cijkl_dir (with a slash at the end), Tinit, Tstep and Tend in the input file'
+      stop
+   END IF
+
    !Initialize FORTRAN interface.
 
    CALL H5open_f (error)
@@ -238,8 +245,9 @@ END SUBROUTINE read_infos
 
    !Swap axes 2 and 3 in spherical coordinates as tensors are rotated such that
    !the vertical axis is parallel to axis 3.
+   !Axis 2 of the local reference frame points to the north, opposite to the colatitude
    IF(cartspher == 2) THEN
-      qhat(2)= cos(cosx3*deg2rad)
+      qhat(2)=-cos(cosx3*deg2rad)
       qhat(3)= cos(cosx2*deg2rad)
    END IF   
 

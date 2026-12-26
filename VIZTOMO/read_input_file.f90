@@ -71,7 +71,7 @@
    call read_par_char(15,output_dir); write(*,"(a,a)"),' Output directory: ',trim(output_dir)
    write(*,*)
 
-   command = 'mkdir '//trim(output_dir)
+   command = 'mkdir -p "'//trim(output_dir)//'"'
    CALL SYSTEM(command)
    write(*,*)
    write(*,"(a)"),'--------------------------------------------------------'
@@ -130,6 +130,11 @@
    call read_par_double(15,n3first)  
    call read_par_double(15,n3last)  
    call read_par_int(15,nx31)
+   !The SPO tensors are computed with the Lagrangian aggregates
+   if(spomod > 0 .and. Eulerian /= 0 .and. Lagrangian == 0) then
+      write(*,"(a)") ' WARNING : spomod > 0 needs the Lagrangian aggregates. Set Lagrangian = 1'
+      Lagrangian = 1
+   end if
    !This line is missing in the input files of previous versions: use the Yin-Yang grids
    call read_par_char(15,str)
    IF(INDEX(str,'icofact') > 0) THEN

@@ -346,8 +346,10 @@ IF(reflectmod /= 0) THEN
    acs = 0d0 
    acs(1,1) = 1d0; acs(2,2) = 1d0; acs(3,3) = 1d0 
    IF(ABS(reflectmod) == 1) acs(1,1) =-1 !Reflect with respect to plane normal to x1
-   !change acs(2,2) because tensors are rotated in local coordinates
-   IF(ABS(reflectmod) == 3) acs(2,2) =-1 !Reflect with respect to plane normal to x3
+   !Reflect with respect to plane normal to x3
+   !In spherical coordinates change acs(2,2) because tensors are rotated in local coordinates
+   IF(ABS(reflectmod) == 3 .AND. cartspher == 1) acs(3,3) =-1
+   IF(ABS(reflectmod) == 3 .AND. cartspher == 2) acs(2,2) =-1
 
    !$omp parallel & 
    !$omp shared(Savn,Rhon,fsen,X1,X3) &
@@ -924,7 +926,9 @@ IF(radialmod .NE. 0) THEN
       
    ALLOCATE(E_chi(nodenum*yinyang))
 
+   !Isotropic value
    E_chi = 1d0
+   IF(radialmod > 1) E_chi = 0d0
    
    !$omp parallel & 
    !$omp shared(Savn,Rhon,fsen,E_chi) &

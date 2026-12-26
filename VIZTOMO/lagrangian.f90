@@ -79,7 +79,7 @@
    ! eulerian angles
 
    DOUBLE PRECISION :: PwaveMod,SwaveMod
-   LOGICAL :: rundem
+   LOGICAL :: rundem,allsphere
    INTEGER :: nfse
    LOGICAL, SAVE :: firstspo = .TRUE.
    DOUBLE PRECISION, DIMENSION(6,6) :: Cstilwe,C
@@ -99,15 +99,18 @@
 
    filename = str2//'lagrangian'//dt_str5//'.h5'
 
+   !With the icosahedral grid the limits of axes 1 and 3 are ignored
+   allsphere = (yinyang == 2 .AND. icofact > 0d0)
+
 !!! Select aggregates with sufficient deformation
    ln_fse_num = 0
    DO m = 1,marknum
       !Sav is not available when the input file contains only Fij (fsemod = 1)
       IF(fsemod == 0) THEN ; IF(Sav(v11,m) <= 0d0) CYCLE ; END IF
       IF(ln_fse(m)>=ln_fse_min) THEN 
-      IF(mx1(m) >= n1first .AND. mx1(m) <= n1last) THEN
+      IF(allsphere .OR. (mx1(m) >= n1first .AND. mx1(m) <= n1last)) THEN
       IF(mx2(m) >= n2first .AND. mx2(m) <= n2last) THEN
-      IF(mx3(m) >= n3first .AND. mx3(m) <= n3last) THEN
+      IF(allsphere .OR. (mx3(m) >= n3first .AND. mx3(m) <= n3last)) THEN
       IF(uppermantlemod==0 .OR. (uppermantlemod>0 .AND. rocktype(m)==1)) THEN
          ln_fse_num = ln_fse_num + 1
       END IF;END IF;END IF;END IF;END IF
@@ -120,9 +123,9 @@
       !Sav is not available when the input file contains only Fij (fsemod = 1)
       IF(fsemod == 0) THEN ; IF(Sav(v11,m) <= 0d0) CYCLE ; END IF
       IF(ln_fse(m)>=ln_fse_min) THEN
-      IF(mx1(m) >= n1first .AND. mx1(m) <= n1last) THEN
+      IF(allsphere .OR. (mx1(m) >= n1first .AND. mx1(m) <= n1last)) THEN
       IF(mx2(m) >= n2first .AND. mx2(m) <= n2last) THEN
-      IF(mx3(m) >= n3first .AND. mx3(m) <= n3last) THEN
+      IF(allsphere .OR. (mx3(m) >= n3first .AND. mx3(m) <= n3last)) THEN
       IF(uppermantlemod==0 .OR. (uppermantlemod>0 .AND. rocktype(m)==1)) THEN
          ln_fse_num = ln_fse_num + 1
          idx(ln_fse_num) = m
@@ -282,7 +285,7 @@ IF(spomod > 0) THEN
           
          !Rotate tensor normal to min axis of FSE
          phi1 = atan2(Rotm1(1,1),-Rotm1(2,1)) !Angle of FSE max semiaxis with x1 axis 
-         theta = acos(Rotm1(3,1)) !Angle of FSE min semiaxis with x3 axis
+         theta = acos(MAX(-1d0,MIN(1d0,Rotm1(3,1)))) !Angle of FSE min semiaxis with x3 axis
          phi2  = atan2(Rotm1(3,3),Rotm1(3,2))
          CALL rotmatrixZXZ(phi1,theta,phi2,acs) !Find rot. matrix
          CALL rotvoigt(C,acs,C) !Rotate
@@ -323,7 +326,7 @@ IF(spomod > 0) THEN
          !Rotate tensor such that compressive (min) and extensional (max)
          !strain rate axes coincide with the inclusion x1 and x3 axes
          phi1  = atan2(Rotm1(1,3),-Rotm1(2,3)) !Angle of compressive strain rate axis with x1 axis 
-         theta =  acos(Rotm1(3,3)) !Angle of extensional strain rate axis with x3 axis
+         theta =  acos(MAX(-1d0,MIN(1d0,Rotm1(3,3)))) !Angle of extensional strain rate axis with x3 axis
          phi2  = atan2(Rotm1(3,1),Rotm1(3,2))
 
          !Additional rotation from sigma 1
@@ -331,7 +334,7 @@ IF(spomod > 0) THEN
 
             !Rotate velocity gradient tensor parallel to sigma 2
             pphi1  = atan2(Rotm1(1,2),-Rotm1(2,2))
-            ttheta =  acos(Rotm1(3,2))
+            ttheta =  acos(MAX(-1d0,MIN(1d0,Rotm1(3,2))))
             pphi2  = 0d0
             CALL rotmatrixZXZ(pphi1,ttheta,pphi2,acs)
             !L' = R'*L*R (inverse rotation)
@@ -419,7 +422,7 @@ IF(spomod > 0) THEN
    IF(spomod > 1) DEALLOCATE(Ui,Ux,Dij)
 
    !!! Write infos in hdf5 format for SKS splitting modeling
-   command = 'mkdir '//str2//'SPO/'
+   command = 'mkdir -p "'//str2//'SPO/"'
    CALL SYSTEM(command)
    filename = str2//'SPO/Cijkl'//dt_str5//'.h5'
 
@@ -755,9 +758,9 @@ END IF
    DO m = 1,marknum
 
       IF(rocktype(m) < 10) THEN
-      IF(mx1(m) >= n1first .AND. mx1(m) <= n1last) THEN
+      IF(allsphere .OR. (mx1(m) >= n1first .AND. mx1(m) <= n1last)) THEN
       IF(mx2(m) >= n2first .AND. mx2(m) <= n2last) THEN
-      IF(mx3(m) >= n3first .AND. mx3(m) <= n3last) THEN
+      IF(allsphere .OR. (mx3(m) >= n3first .AND. mx3(m) <= n3last)) THEN
 
       i = i + 1
       IF(cartspher==1) THEN

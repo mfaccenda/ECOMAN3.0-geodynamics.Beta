@@ -151,6 +151,12 @@ Corrections (2026-12-26) in `VIZTOMO`:
    - runs with several files (`Tinit` < `Tend`) stopped at the second file, and the limits of spherical grids were converted to radians at each file
    - files that contain only Fij (without `rho` and `Sav`) can be read again
    - length of the domain with periodic boundaries, used by the DEM model, and time in `XDMF.3Dfse*.xmf` and `XDMF.azianis*.xmf`
+   - `reflectmod` = 3 or -3 in Cartesian models: the elastic tensors were mirrored along the vertical axis and not along axis 3, so the fast directions and the symmetry axes in the mirrored half were wrong
+   - `vpvsmod` = 2 and `zoeppritzmod` = 2 in spherical models: the component of the propagation direction along the colatitude had the opposite sign. Directions along one axis or with `cosx3` = 90 are not affected
+   - `radialmod` = 2: the radial anisotropy of the nodes that are not sufficiently deformed is 0% (it was 1%)
+   - `spomod` > 0 with `Lagrangian` = 0: the SPO was ignored in the Eulerian files. `Lagrangian` is now set to 1, with a warning
+   - icosahedral grid: the limits of axes 1 and 3 are ignored also in the `lagrangian` files
+   - a missing `Cijkl` file stops the program with a message; output paths can contain spaces
 
 --------------------------------------------------------------------------------------------
 
