@@ -64,6 +64,16 @@
    INTEGER :: icomod !! 1 = icosahedral grid instead of the Yin-Yang grids. X1,X3 = longitude and colatitude of each node of the sphere
    DOUBLE PRECISION :: icofact !! node spacing of the icosahedral grid / aggregate spacing (0 = Yin-Yang grids)
    DOUBLE PRECISION :: nstepx1, nstepx2, nstepx3
+!!! Comparison with tomography models
+
+   INTEGER :: tomomod !! 0 = no, 1 = filter the model, 2 = filter and compare with tomofile
+   INTEGER :: tomolmax,tomondep,tomosv !! maximum harmonic degree, number of depths, tomovs is 1 = Vsv or 2 = Voigt average Vs
+   DOUBLE PRECISION :: tomodep(100) !! depths (km)
+   CHARACTER(500) :: tomofile
+   CHARACTER(200) :: tomovs,tomoxi,tomoazi,tomophi !! names of the variables in tomofile
+
+!!! Domain and geometry
+
    DOUBLE PRECISION :: n1first,n2first,n3first,n1last,n2last,n3last
    !New Tomographic grid
    INTEGER :: nx1, nx2, nx3 !! Number of nodes of the Drex model 

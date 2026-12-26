@@ -10,6 +10,7 @@ h5pfc $FFLAGS -o viztomo    \
 	module.f90           \
 	voigt21.f90          \
 	icogrid.f90          \
+	tomography.f90       \
 	VIZTOMO.f90	     \
 	read_input_file.f90  \
 	lagrangian.f90       \

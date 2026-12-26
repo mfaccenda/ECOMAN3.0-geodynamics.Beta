@@ -121,6 +121,12 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
    - axis 2 is used as before, axes 1 and 3 are ignored. The PSI and specfem3D files, and `reflectmod`, need the regular grids: they are not available when `icofact` > 0, with a warning
    - the mean Vp and Vs used for `dVp` and `dVs` (`dvpvsmod` = 1) are computed on the whole sphere, not only on the Yin grid
 
+- `VIZTOMO` (2026-12-26): comparison of global models with tomography models (`tomography.f90`, new). It needs the icosahedral grid (`icofact` >= 1) and is selected with the optional lines at the end of `viztomo_input.dat` (`tomomod`, `tomolmax`, `tomodep`, `tomofile`, `tomovs`, `tomosv`, `tomoxi`, `tomoazi`, `tomophi`)
+   - S-wave anomaly, radial anisotropy (N/L - 1) and azimuthal anisotropy (G/L, i.e. peak-to-peak variation of Vsv), all in %, at the chosen depths. Both models are filtered to spherical harmonic degrees <= `tomolmax`, with generalised harmonics for the azimuthal anisotropy
+   - `tomofile` can be a NetCDF-4 file, as those of the EarthScope EMC catalogue, read with the HDF5 library (which must include zlib), or a text file as SL2016svA (Schaeffer et al., 2016)
+   - output: `tomo*.h5` and `XDMF.tomo*.xmf` (both models and the angle between their fast directions on spheres at all depths; use the filter Threshold with Depth in Paraview), `tomo*.txt` (correlation, mean angle, rms at each depth)
+   - the vectors in `azianis*.h5` do not change: their length is G in GPa, not in %
+
 Corrections (2026-12-26) in `D_REX_M`, included in the new calculation of the velocity gradient:
    - 2D models: the velocity gradient was wrong in the cells next to the non-periodic boundaries, because the derivatives normal to the boundary were 0 at the boundary nodes
    - 2D models in polar coordinates with ODFTEX: the condition of incompressibility was applied to the derivatives along Phi and R of the Cartesian components, which have different units

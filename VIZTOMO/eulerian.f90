@@ -51,6 +51,7 @@ SUBROUTINE eulerian_output(dt_str5,cijkl_dir,output_dir)
 USE comvar
 USE voigt21
 USE icogrid
+USE tomomodule, ONLY : tomography
 USE hdf5   
 
 IMPLICIT NONE
@@ -450,6 +451,15 @@ END DO;END DO;END DO;END DO
 !$omp end parallel
 
 !END Fill empty nodes
+
+!Filter the global model as in tomography models, and compare
+IF(tomomod > 0) THEN
+   IF(icomod == 1) THEN
+      CALL tomography(dt_str5,str2)
+   ELSE
+      WRITE(*,"(a)") ' WARNING : tomomod is only available for global models with the icosahedral grid (icofact >= 1)'
+   END IF
+END IF
 
 IF(specfem3Dmod > 0) THEN
 

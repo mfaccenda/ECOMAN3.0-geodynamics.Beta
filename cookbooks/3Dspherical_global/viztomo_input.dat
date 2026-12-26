@@ -75,3 +75,20 @@
       0  # replicateZmod (when active, replicate the 2D tomographic model along the Z (Colat) direction)
       0  # specfem3Dmod (when active, print elastic tensors to txt file to be used as an input by Specfem3D)
       1  # psitomomod (when active, print elastic tensors to txt file to be used as an input by PSI)  
+
+# E) COMPARISON WITH TOMOGRAPHY MODELS (only global models with icofact >= 1; these lines can be omitted)
+# S-wave anomaly, radial and azimuthal anisotropy filtered to the lateral resolution of tomography models.
+# tomofile: global model in NetCDF-4 format, e.g. from https://data.earthscope.org/app/products/portal/emc_model_catalog.html
+# (variable names on the page of the model), or text file with columns depth (km), longitude, latitude, and others
+# (use the column numbers, e.g. tomoazi = 7 and tomophi = 4 for SL2016svA_n-k.mod)
+
+      0  # tomomod: 0 = no; 1 = filter this model; 2 = filter and compare with tomofile
+     20  # tomolmax: maximum spherical harmonic degree (half wavelength = 20000 km / degree)
+ 80 110 150 200 260 330  # tomodep: depths (km), increasing. This model is averaged along the radius, with weights decreasing linearly to 0 at the next depths
+
+/path/to/CAM2016Vsv-400.r0.0-n4c.nc  # tomofile
+  Vsv    # tomovs: S-wave velocity or its anomaly in % (none = not available)
+  1      # tomosv: tomovs is (1) Vsv or (2) isotropic Vs (Voigt average)
+  none   # tomoxi: radial anisotropy Vsh^2/Vsv^2, or in %, or Vsh if tomovs is the absolute Vsv
+  azamp  # tomoazi: azimuthal anisotropy of Vsv, peak to peak in %
+  az     # tomophi: fast direction, degrees from North towards East

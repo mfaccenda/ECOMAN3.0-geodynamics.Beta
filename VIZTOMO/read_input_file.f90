@@ -167,6 +167,7 @@
    call read_par_int(15,replicateZmod)
    call read_par_int(15,specfem3Dmod)
    call read_par_int(15,psitomomod)
+   call read_tomo_input
    if(Eulerian /= 0) then 
       write(*,*)
       write(*,"(a)"),' EULERIAN GRIDDING AND VISUALIZATION IS ACTIVE'
@@ -184,6 +185,13 @@
       write(*,"(a,i1)"),' replicateZmod :   ',replicateZmod
       write(*,"(a,i1)"),' specfem3Dmod :    ',specfem3Dmod
       write(*,"(a,i1)"),' psitomomod :      ',psitomomod
+      if(tomomod > 0) then
+         write(*,"(a,i1)"),' tomomod :         ',tomomod
+         write(*,"(a,i0)"),' tomolmax :        ',tomolmax
+         write(*,"(a,100f7.1)"),' tomodep (km) : ',tomodep(1:tomondep)
+         if(tomomod == 2) write(*,"(a,a)"),' tomofile :        ',trim(tomofile)
+         if(tomomod == 2) write(*,"(8a)"),' tomovs, tomoxi, tomoazi, tomophi : ',trim(tomovs),', ',trim(tomoxi),', ',trim(tomoazi),', ',trim(tomophi)
+      end if
       write(*,*)
       write(*,"(a)"),'--------------------------------------------------------'
    end if
@@ -196,3 +204,70 @@
    CLOSE(15)
 
    END SUBROUTINE read_input_file
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Comparison with tomography models: optional lines at the end of the    !!!
+!!! input file, recognised by the name after #, in any order               !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE read_tomo_input
+
+   USE comvar, ONLY : tomomod,tomolmax,tomondep,tomodep,tomosv,tomofile,tomovs,tomoxi,tomoazi,tomophi
+
+   IMPLICIT NONE
+
+   INTEGER :: i,ier,ier1
+   CHARACTER(800) :: str
+   CHARACTER(500) :: val
+   CHARACTER(20) :: name
+
+   tomomod = 0 ; tomolmax = 20 ; tomondep = 0 ; tomosv = 1
+   tomofile = 'none' ; tomovs = 'none' ; tomoxi = 'none' ; tomoazi = 'none' ; tomophi = 'none'
+
+   DO
+      READ(15,"(a)",IOSTAT=ier) str
+      IF(ier /= 0) EXIT
+      i = INDEX(str,'# tomo',BACK=.TRUE.)
+      IF(i < 2) CYCLE
+      IF(LEN_TRIM(str(1:i-1)) == 0) CYCLE
+      name = ' '
+      READ(str(i+1:),*,IOSTAT=ier1) name
+      IF(INDEX(name,':') > 0) name = name(1:INDEX(name,':')-1)
+      val = ADJUSTL(str(1:i-1))
+      ier1 = 0
+      SELECT CASE(TRIM(name))
+         CASE('tomomod')  ; READ(val,*,IOSTAT=ier1) tomomod
+         CASE('tomolmax') ; READ(val,*,IOSTAT=ier1) tomolmax
+         CASE('tomosv')   ; READ(val,*,IOSTAT=ier1) tomosv
+         CASE('tomofile') ; tomofile = val
+         CASE('tomovs')   ; tomovs = val
+         CASE('tomoxi')   ; tomoxi = val
+         CASE('tomoazi')  ; tomoazi = val
+         CASE('tomophi')  ; tomophi = val
+         CASE('tomodep')
+            tomondep = 0
+            DO i=1,SIZE(tomodep)
+               READ(val,*,IOSTAT=ier1) tomodep(1:i)
+               IF(ier1 /= 0) EXIT
+               tomondep = i
+            END DO
+            ier1 = 0
+            IF(tomondep == 0) ier1 = 1
+            DO i=2,tomondep
+               IF(tomodep(i) <= tomodep(i-1)) ier1 = 1
+            END DO
+         CASE DEFAULT ; ier1 = 1
+      END SELECT
+      IF(ier1 /= 0) THEN
+         write(*,"(2a)") ' ERROR : wrong line in the input file: ',TRIM(str)
+         IF(TRIM(name) == 'tomodep') write(*,"(a)") ' The depths (km) must be increasing'
+         stop
+      END IF
+   END DO
+
+   IF(tomomod > 0 .AND. (tomondep == 0 .OR. tomolmax < 2)) THEN
+      write(*,"(a)") ' ERROR : tomomod > 0 needs tomodep (depths in km) and tomolmax >= 2'
+      stop
+   END IF
+
+   END SUBROUTINE read_tomo_input
