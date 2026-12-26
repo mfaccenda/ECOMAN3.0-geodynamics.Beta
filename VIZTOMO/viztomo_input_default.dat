@@ -66,7 +66,7 @@
 
       0  # radialmod = Vsh^2/Vsv^2
 
-      0  # azimod : azimuthal anisotropy
+      0  # azimod : azimuthal anisotropy (peak-to-peak variation of Vsv, in %)
     0d0  # aziscalex1               
     0d0  # aziscalex2                  
     0d0  # az1scalex3                 

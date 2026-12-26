@@ -133,6 +133,8 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
 - `VIZTOMO` (2026-12-26): smaller output files. The files for visualization (`eulerian`, `azianis`, `tomo`, `lagrangian`, `3Dfse`) are written in single precision; the calculations, the text files, the elastic tensors in `SPO/Cijkl*.h5` and the node coordinates `X1`, `X2`, `X3` stay in double precision. Relative differences < 1e-7
    - the list of the nodes of the cells (`connectivity`) is compressed without loss, if HDF5 was built with zlib. ParaView, h5py and MATLAB read it as before
 
+- `VIZTOMO` (2026-12-26): with `azimod` = 1 the azimuthal anisotropy (`azianis` files of 3D models, `eulerian` files of 2D models) is the peak-to-peak variation of Vsv with azimuth in %, 100*sqrt(Gc^2+Gs^2)/L, as in the `tomo` files. Before, it was sqrt(Gc^2+Gs^2) in GPa. The scale bar is now 1% (before, 1 GPa)
+
 Corrections (2026-12-26) in `D_REX_M`, included in the new calculation of the velocity gradient:
    - 2D models: the velocity gradient was wrong in the cells next to the non-periodic boundaries, because the derivatives normal to the boundary were 0 at the boundary nodes
    - 2D models in polar coordinates with ODFTEX: the condition of incompressibility was applied to the derivatives along Phi and R of the Cartesian components, which have different units

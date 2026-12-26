@@ -983,7 +983,7 @@ IF(azimod .NE. 0) THEN
 
    !$omp parallel & 
    !$omp shared(Savn,Rhon,fsen,G) &
-   !$omp private(i1,i2,i3,gi,Gc,Gs) &    
+   !$omp private(i1,i2,i3,gi,Gc,Gs,Lparam) &    
    !$omp firstprivate(azimod,ln_fse_min,x,y,z,nx11,nx21,nx31)
    !$omp do collapse(2) schedule(guided)
    DO i3=1,nx31
@@ -999,12 +999,15 @@ IF(azimod .NE. 0) THEN
             IF(cartspher == 1) THEN
                Gc = 0.5D0*(Savn(v66,gi)-Savn(v44,gi))
                Gs = Savn(v46,gi)
+               Lparam = 0.5D0*(Savn(v44,gi)+Savn(v66,gi))
             ELSE 
                Gc = 0.5D0*(Savn(v55,gi)-Savn(v44,gi))
                Gs = Savn(v45,gi)
+               Lparam = 0.5D0*(Savn(v44,gi)+Savn(v55,gi))
             END IF
 
-            G(gi) = (Gc**2 + Gs**2)**0.5d0
+            !Peak-to-peak variation of Vsv with azimuth (%)
+            G(gi) = 100d0*(Gc**2 + Gs**2)**0.5d0/Lparam
 
          ELSE
 
@@ -1056,7 +1059,7 @@ IF(azimod .NE. 0) THEN
 
    !$omp parallel do schedule(guided) &
    !$omp private(n,gi,yyy,i1,i3,lr,cr,C6,perca,phi_a,percanis,perchexa,perctetra,percortho,percmono,perctri) &
-   !$omp private(Gc,Gs,G3D,phi,phi1,theta,phi2,acs,azi,j,k)
+   !$omp private(Gc,Gs,Lparam,G3D,phi,phi1,theta,phi2,acs,azi,j,k)
    DO n=1,azinum
 
          gi  = idx(n)
@@ -1075,12 +1078,15 @@ IF(azimod .NE. 0) THEN
          IF(cartspher == 1) THEN
             Gc = 0.5D0*(Savn(v66,gi)-Savn(v44,gi))
             Gs = Savn(v46,gi)
+            Lparam = 0.5D0*(Savn(v44,gi)+Savn(v66,gi))
          ELSE
             Gc = 0.5D0*(Savn(v55,gi)-Savn(v44,gi))
             Gs = Savn(v45,gi)
+            Lparam = 0.5D0*(Savn(v44,gi)+Savn(v55,gi))
          END IF
 
-         G3D  = (Gc**2 + Gs**2)**0.5d0
+         !Peak-to-peak variation of Vsv with azimuth (%), as in the tomo files
+         G3D  = 100d0*(Gc**2 + Gs**2)**0.5d0/Lparam
 
          phi =  atan2(Gs,Gc)*0.5D0
          !Set angle from 0 to 180 degrees
@@ -1319,7 +1325,7 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. azimod > 0) THEN
 
    IF(azimod > 0 .AND. dimensions == 2) THEN
 
-      print *,'Save azimuthal anisotropy'
+      print *,'Save azimuthal anisotropy (peak-to-peak variation of Vsv, %)'
       print *,''
       CALL save_single(1,file_id,nodenum,G,'AzimuthalAnisotropy')
       DEALLOCATE(G)
@@ -1725,7 +1731,7 @@ IF(dimensions == 3 .AND. azimod > 0) THEN
    END IF
 
 
-   print *,'Save azimuthal anisotropy'
+   print *,'Save azimuthal anisotropy (peak-to-peak variation of Vsv, %)'
    print *,''
    filename = str2//'azianis'//dt_str5//'.h5'
    !Initialize FORTRAN interface.
@@ -1764,7 +1770,7 @@ IF(dimensions == 3 .AND. azimod > 0) THEN
 
    END DO
 
-   !Set scale
+   !Set scale: 1%
    G3D = 1.0
    phi = 0.0 !parallel to x1 axis
    azimuthal(1,azinum) = cos(phi)*G3D
