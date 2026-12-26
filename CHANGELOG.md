@@ -79,7 +79,9 @@ ODFTEX (`odfdrx.f90`, rewritten) in `D_REX_S` and `D_REX_M`:
    - olivine and enstatite have the same texture: their elastic tensors are averaged together
    - `odf` in the output files of `D_REX_S` contains the volume fractions of the crystals, with sum 1, also for ODFTEX. Before, it was the orientation density at the crystal, which `viz/read_Cij_LPO.m` used as a volume fraction
    - `viz/read_Cij_LPO.m`: the pole figures of enstatite use the volume fractions of enstatite (they used those of olivine, because of a misspelled name)
-   - input files: `lambda(1)` = 2.6 and `Mob(1)` = 5 in the files with texmod = 1, as in Ribe et al. (2026) (before: 5 and 10 in `drexm_input_default.dat`, 3 and 5 in the 2D convection cookbook). The tests of the article (simple shear and uniaxial compression) repeated with the new initial orientations give the best fit for `lambda` between 2.3 and 2.9
+   - input files: with texmod = 1 the recommended values are `lambda(1)` = 2.6 and `Mob(1)` = 5, as in Ribe et al. (2026). The tests of the article (simple shear and uniaxial compression) repeated with the new initial orientations give the best fit for `lambda` between 2.3 and 2.9
+
+Input files (2026-12-26): texmod = 0 (D-Rex) in all the files. `D_REX_M/drexm_input_default.dat` and the 2D Cartesian convection cookbook had texmod = 1: they now also have the values for D-Rex, `lambda(1)` = 5 and `Mob(1)` = 10. To use ODFTEX set texmod = 1, `lambda(1)` = 2.6 and `Mob(1)` = 5
 
 File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangian`, `3Dfse`, `azianis` and `psitomo` files has 5 digits in all programs (before, `D_REX_M` used 5 digits, `VIZTOMO`, `VIZVISC` and the cookbooks used 4). `cookbooks/rename_vtp_files.sh` renames existing `vtp` files
 
@@ -105,6 +107,7 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
       - Fd is computed at each node of the upper mantle from the flow laws of dry olivine (diffusion and dislocation creep, Hirth and Kohlstedt, 2003, with the activation energies and volumes in Becker, 2006), with the strain rate, T and P of the model and the grain size `grainsize` (default 5 mm). Below 410 km Fd = 1
       - the fields are saved in single precision and compressed with gzip. The HDF5 library uncompresses them when `D_REX_M` reads the files
    - `loadsave.f90` (2026-12-26): time-dependent models (`Tinit` < `Tend`). The flow of each `vtp` file is used from the time of the previous file to its own time (second value of the attribute `Time`), and the first file for the interval given by the first value of `Time`. Before, with `Tstp` > 1 the intervals of the backward run were zero or negative, and with `Tstp` = 1 they were always the first value of `Time`. The time saved in the `Cijkl` files is that of the `vtp` file (before, one interval later)
+   - `loadsave.f90` (2026-12-26): values of Fd < 0 or > 1 in the `vtp` files give one warning with the number of nodes, not a line for each node. Differences < 1e-6 are ignored: they are rounding errors of the interpolation, and gave log files of up to 190 MB
 
 - `VIZTOMO` (2026-12-26): results equal to those of the previous version except for rounding errors and for the corrections listed below, and independent of the number of threads. The files of the global cookbook are computed 57 times faster, those of the other cookbooks 15 to 57 times (4 threads, GNU compiler); memory 10 to 40% less. Most of the gain is in the maximum Vp and dVs: without them the files are computed 1.3 to 4 times faster
    - `voigt21.f90` (new): elastic tensors stored as 21 moduli, with the operations on them

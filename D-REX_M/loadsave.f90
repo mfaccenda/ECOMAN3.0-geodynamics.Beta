@@ -216,8 +216,6 @@
             !if(sII>=1d6) Fd(yy,i1,i2,i3) = 1d0
             !if(sII< 1d6) Fd(yy,i1,i2,i3) = 0d0
             Fd(yy,i1,i2,i3) = Fd0(i4)
-            IF(Fd(yy,i1,i2,i3)<0.0) write(*,"(a,i4,i4,i4,f6.3)") 'Fraction of disl. creep < 0 at node ',i1,i2,i3,Fd(yy,i1,i2,i3)
-            IF(Fd(yy,i1,i2,i3)>1.0) write(*,"(a,i4,i4,i4,f6.3)") 'Fraction of disl. creep > 1 at node ',i1,i2,i3,Fd(yy,i1,i2,i3)
          END IF
 
          END DO
@@ -228,6 +226,14 @@
    END DO
 !!! End Load V,T,P,Fd fields into 4-D and 5-D arrays
 
+   !Check the fraction of dislocation creep (differences < 1e-6 are rounding errors of the interpolation)
+   IF(rankMPI .eq. 1 .AND. fractdislmod > 0 .AND. loadmode > 1) THEN
+      IF(MINVAL(Fd0) < -1d-6 .OR. MAXVAL(Fd0) > 1d0+1d-6) THEN
+         write(*,"(a,i12,a,2es12.4)") ' WARNING: fraction of disl. creep < 0 or > 1 at ', &
+            COUNT(Fd0 < -1d-6 .OR. Fd0 > 1d0+1d-6),' nodes. Min, max = ',MINVAL(Fd0),MAXVAL(Fd0)
+         write(*,*)
+      END IF
+   END IF
 
    IF(loadmode .NE. 1) THEN
       DEALLOCATE(V1,V2)
