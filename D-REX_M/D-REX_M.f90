@@ -152,7 +152,7 @@
    ncyc2 = ncyc2 + 1 !Update number of cycles since last output file  
 
    ndt = ndt + 1
-   !IF(ncyc1 == 1 .AND. Tinit .NE. Tend) timesum = timesum - dt0
+   IF(ncyc1 == 1 .AND. Tinit .NE. Tend) timesum = timesum - dt0 !Start of the time interval of this input file
    timesum = timesum + dt
    IF(ndt == numdt .AND. Tinit == Tend) timesum = timemax
 
