@@ -590,7 +590,7 @@ END IF
 
    dum_int(1)=3
    dum_int(2)=ln_fse_num
-   CALL loadsave_double(0,2,file_id,dum_int(1:2),H5T_NATIVE_DOUBLE,mxyz,'xyz',1)
+   CALL save_single(2,file_id,dum_int(1:2),mxyz,'xyz')
 
    !Save rocktype
    IF(rocktypemod .NE. 0) THEN
@@ -609,38 +609,38 @@ END IF
    IF(fseminmod .NE. 0) THEN
       print *,'Save FSE short axis'
       print * 
-      CALL loadsave_double(0,2,file_id,dum_int(1:2),H5T_NATIVE_DOUBLE,phi_fse_min0,'fse_min',1)
+      CALL save_single(2,file_id,dum_int(1:2),phi_fse_min0,'fse_min')
       DEALLOCATE(phi_fse_min0)
    END IF
    IF(fsemaxmod .NE. 0) THEN
       print *,'Save FSE long axis'
       print * 
-      CALL loadsave_double(0,2,file_id,dum_int(1:2),H5T_NATIVE_DOUBLE,phi_fse_max0,'fse_max',1)
+      CALL save_single(2,file_id,dum_int(1:2),phi_fse_max0,'fse_max')
       DEALLOCATE(phi_fse_max0)
    END IF
    IF(TIaxismod .NE. 0) THEN 
       print *,'Save TI symmetry axis'
       print * 
-      CALL loadsave_double(0,2,file_id,dum_int(1:2),H5T_NATIVE_DOUBLE,phi_a0,'TIaxis',1)
+      CALL save_single(2,file_id,dum_int(1:2),phi_a0,'TIaxis')
       DEALLOCATE(phi_a,perc_a,phi_a0)
-      CALL loadsave_double(0,1,file_id,ln_fse_num,H5T_NATIVE_DOUBLE,perc_anis,'perc_anis',1); DEALLOCATE(perc_anis)
-      CALL loadsave_double(0,1,file_id,ln_fse_num,H5T_NATIVE_DOUBLE,perc_hexa,'perc_hexa',1); DEALLOCATE(perc_hexa)
-      CALL loadsave_double(0,1,file_id,ln_fse_num,H5T_NATIVE_DOUBLE,perc_tetra,'perc_tetra',1); DEALLOCATE(perc_tetra)
-      CALL loadsave_double(0,1,file_id,ln_fse_num,H5T_NATIVE_DOUBLE,perc_ortho,'perc_ortho',1); DEALLOCATE(perc_ortho)
-      CALL loadsave_double(0,1,file_id,ln_fse_num,H5T_NATIVE_DOUBLE,perc_mono,'perc_mono',1); DEALLOCATE(perc_mono)
-      CALL loadsave_double(0,1,file_id,ln_fse_num,H5T_NATIVE_DOUBLE,perc_tri,'perc_tri',1); DEALLOCATE(perc_tri)
+      CALL save_single(1,file_id,ln_fse_num,perc_anis,'perc_anis'); DEALLOCATE(perc_anis)
+      CALL save_single(1,file_id,ln_fse_num,perc_hexa,'perc_hexa'); DEALLOCATE(perc_hexa)
+      CALL save_single(1,file_id,ln_fse_num,perc_tetra,'perc_tetra'); DEALLOCATE(perc_tetra)
+      CALL save_single(1,file_id,ln_fse_num,perc_ortho,'perc_ortho'); DEALLOCATE(perc_ortho)
+      CALL save_single(1,file_id,ln_fse_num,perc_mono,'perc_mono'); DEALLOCATE(perc_mono)
+      CALL save_single(1,file_id,ln_fse_num,perc_tri,'perc_tri'); DEALLOCATE(perc_tri)
    END IF
    IF(vpmaxmod .NE. 0)  THEN
       print *,'Save Vp max direction'
       print * 
-      CALL loadsave_double(0,2,file_id,dum_int(1:2),H5T_NATIVE_DOUBLE,vpmax,'vpmax',1)
+      CALL save_single(2,file_id,dum_int(1:2),vpmax,'vpmax')
       DEALLOCATE(vpmax)
       DEALLOCATE(dirn,dirp)
    END IF
    IF(dvsmaxmod .NE. 0) THEN
       print *,'Save dVs max direction'
       print * 
-      CALL loadsave_double(0,2,file_id,dum_int(1:2),H5T_NATIVE_DOUBLE,dvsmax,'dvsmax',1)
+      CALL save_single(2,file_id,dum_int(1:2),dvsmax,'dvsmax')
       DEALLOCATE(dvsmax)
       IF(vpmaxmod .EQ. 0) DEALLOCATE(dirn,dirp)
    END IF
@@ -666,61 +666,61 @@ END IF
    WRITE(19,*) ' '
    WRITE(19,'(a,i0,a)') '          <Topology Type="POLYVERTEX" NodesPerElement="',ln_fse_num,'"> </Topology>'
    WRITE(19,'(a)') '          <Geometry Type="XYZ">'
-   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/xyz </DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="4" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/xyz </DataItem>'
    WRITE(19,'(a)') '          </Geometry>'
    WRITE(19,'(a)') ' '
    
    IF(rocktypemod .NE. 0) THEN
       WRITE(19,'(a)') '          <Attribute Type="Scalar" Center="Node" Name="rocktype">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/rocktype</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="4" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/rocktype</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
    END IF
 
    IF(fseminmod .NE. 0) THEN
       WRITE(19,'(a)') '          <Attribute Type="Vector" Center="Node" Name="fsemin">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/fse_min</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="4" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/fse_min</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
    END IF
    
    IF(fsemaxmod .NE. 0) THEN
       WRITE(19,'(a)') '          <Attribute Type="Vector" Center="Node" Name="fsemax">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/fse_max</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="4" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/fse_max</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
    END IF
    
    IF(TIaxismod .NE. 0) THEN
       WRITE(19,'(a)') '          <Attribute Type="Vector" Center="Node" Name="TIaxis">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/TIaxis</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="4" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/TIaxis</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
       WRITE(19,'(a)') '          <Attribute Type="Scalar" Center="Node" Name="perc_anis">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/perc_anis</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="4" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/perc_anis</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
       WRITE(19,'(a)') '          <Attribute Type="Scalar" Center="Node" Name="perc_hexa">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/perc_hexa</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="4" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/perc_hexa</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
       WRITE(19,'(a)') '          <Attribute Type="Scalar" Center="Node" Name="perc_ortho">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/perc_ortho</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="4" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/perc_ortho</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
       WRITE(19,'(a)') '          <Attribute Type="Scalar" Center="Node" Name="perc_tetra">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/perc_tetra</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="4" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/perc_tetra</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
       WRITE(19,'(a)') '          <Attribute Type="Scalar" Center="Node" Name="perc_mono">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/perc_mono</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="4" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/perc_mono</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
       WRITE(19,'(a)') '          <Attribute Type="Scalar" Center="Node" Name="perc_tri">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/perc_tri</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="4" Dimensions="',ln_fse_num,' 1">lagrangian',dt_str5,'.h5:/perc_tri</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
    END IF
    
    IF(vpmaxmod .NE. 0) THEN
       WRITE(19,'(a)') '          <Attribute Type="Vector" Center="Node" Name="vpmax">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/vpmax</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="4" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/vpmax</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
    END IF
    
    IF(dvsmaxmod .NE. 0) THEN
       WRITE(19,'(a)') '          <Attribute Type="Vector" Center="Node" Name="dvsmax">' 
-      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/dvsmax</DataItem>'
+      WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="4" Dimensions="',ln_fse_num,' 3">lagrangian',dt_str5,'.h5:/dvsmax</DataItem>'
       WRITE(19,'(a)') '          </Attribute>' 
    END IF
    
@@ -797,13 +797,13 @@ END IF
    !Save coordinates
    dum_int(1)=3
    dum_int(2)=nfse
-   CALL loadsave_double(0,2,file_id,dum_int(1:2),H5T_NATIVE_DOUBLE,mxyz,'xyz',1)
+   CALL save_single(2,file_id,dum_int(1:2),mxyz,'xyz')
    DEALLOCATE(mxyz)
 
    !Save left stretch tensor
    dum_int(1)=9
    dum_int(2)=nfse
-   CALL loadsave_double(0,2,file_id,dum_int(1:2),H5T_NATIVE_DOUBLE,LS,'V',1)
+   CALL save_single(2,file_id,dum_int(1:2),LS,'V')
    DEALLOCATE(LS)
 
    !Save rocktype
@@ -831,17 +831,17 @@ END IF
    WRITE(19,*) ' '
    WRITE(19,'(a,i0,a)') '          <Topology Type="POLYVERTEX" NodesPerElement="',nfse,'"> </Topology>'
    WRITE(19,'(a)') '          <Geometry Type="XYZ">'
-   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nfse,' 3">3Dfse',dt_str5,'.h5:/xyz </DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="4" Dimensions="',nfse,' 3">3Dfse',dt_str5,'.h5:/xyz </DataItem>'
    WRITE(19,'(a)') '          </Geometry>'
    WRITE(19,'(a)') ' '
    
 
    WRITE(19,'(a)') '          <Attribute Type="Tensor" Center="Node" Name="Left stretch tensor">'
-   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nfse,' 9">3Dfse',dt_str5,'.h5:/V</DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="4" Dimensions="',nfse,' 9">3Dfse',dt_str5,'.h5:/V</DataItem>'
    WRITE(19,'(a)') '          </Attribute>'
 
    WRITE(19,'(a)') '          <Attribute Type="Scalar" Center="Node" Name="rocktype">' 
-   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',nfse,' 1">3Dfse',dt_str5,'.h5:/rocktype</DataItem>'
+   WRITE(19,'(a,i0,a,a,a)') '             <DataItem Format="HDF" NumberType="Float" Precision="4" Dimensions="',nfse,' 1">3Dfse',dt_str5,'.h5:/rocktype</DataItem>'
    WRITE(19,'(a)') '          </Attribute>' 
 
    WRITE(19,'(a)') ' '

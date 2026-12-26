@@ -130,6 +130,9 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
 - `viztomo_input.dat` (2026-12-26): all the input files of `VIZTOMO` and of the cookbooks contain the new lines, `icofact` and the block on the tomography models. They are switched off (0) in the cookbooks, except `icofact` = 1 in `3Dspherical_global`, which therefore no longer writes the PSI file (`psitomomod` = 0)
    - `VIZTOMO/viztomo_input.dat` is now `VIZTOMO/viztomo_input_default.dat`, as in `D-REX_M`: paths to be set, all flags off and empty grid
 
+- `VIZTOMO` (2026-12-26): smaller output files. The files for visualization (`eulerian`, `azianis`, `tomo`, `lagrangian`, `3Dfse`) are written in single precision; the calculations, the text files, the elastic tensors in `SPO/Cijkl*.h5` and the node coordinates `X1`, `X2`, `X3` stay in double precision. Relative differences < 1e-7
+   - the list of the nodes of the cells (`connectivity`) is compressed without loss, if HDF5 was built with zlib. ParaView, h5py and MATLAB read it as before
+
 Corrections (2026-12-26) in `D_REX_M`, included in the new calculation of the velocity gradient:
    - 2D models: the velocity gradient was wrong in the cells next to the non-periodic boundaries, because the derivatives normal to the boundary were 0 at the boundary nodes
    - 2D models in polar coordinates with ODFTEX: the condition of incompressibility was applied to the derivatives along Phi and R of the Cartesian components, which have different units

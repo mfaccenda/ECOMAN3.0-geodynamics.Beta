@@ -770,9 +770,9 @@
    CALL H5open_f(error)
    CALL H5Fcreate_f(fname,H5F_ACC_TRUNC_F,file_id,error)
    dum = (/3,ntico*nd/)
-   CALL loadsave_integer(0,2,file_id,dum,H5T_NATIVE_INTEGER,con,'connectivity',1)
+   CALL save_connectivity(file_id,dum,con,'connectivity')
    dum = (/3,n*nd/)
-   CALL loadsave_double(0,2,file_id,dum,H5T_NATIVE_DOUBLE,xyz,'vertices',1)
+   CALL save_single(2,file_id,dum,xyz,'vertices')
    OPEN(19,file=TRIM(output_dir)//'XDMF.tomo'//dt_str5//'.xmf',status='replace')
    WRITE(19,'(a)') '<?xml version="1.0" ?>'
    WRITE(19,'(a)') '<Xdmf xmlns:xi="http://www.w3.org/2001/XInclude" Version="2.0">'
@@ -783,7 +783,7 @@
    WRITE(19,'(a,i0,3a)') '         <DataItem Format="HDF" DataType="Int" Dimensions="',ntico*nd,' 3">tomo',dt_str5,'.h5:/connectivity</DataItem>'
    WRITE(19,'(a)') '      </Topology>'
    WRITE(19,'(a)') '      <Geometry Type="XYZ">'
-   WRITE(19,'(a,i0,3a)') '         <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',n*nd,' 3">tomo',dt_str5,'.h5:/vertices</DataItem>'
+   WRITE(19,'(a,i0,3a)') '         <DataItem Format="HDF" NumberType="Float" Precision="4" Dimensions="',n*nd,' 3">tomo',dt_str5,'.h5:/vertices</DataItem>'
    WRITE(19,'(a)') '      </Geometry>'
 
    DO k=1,nd
@@ -869,14 +869,14 @@
       END DO
       IF(nc == 1) THEN
          d2(1) = n*nd
-         CALL loadsave_double(0,1,file_id,d2(1:1),H5T_NATIVE_DOUBLE,vec(1,:),dset,1)
+         CALL save_single(1,file_id,d2(1:1),vec(1,:),dset)
          WRITE(19,'(3a)') '      <Attribute Type="Scalar" Center="Node" Name="',name,'">'
-         WRITE(19,'(a,i0,5a)') '         <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',n*nd,' 1">tomo',dt_str5,'.h5:/',dset,'</DataItem>'
+         WRITE(19,'(a,i0,5a)') '         <DataItem Format="HDF" NumberType="Float" Precision="4" Dimensions="',n*nd,' 1">tomo',dt_str5,'.h5:/',dset,'</DataItem>'
       ELSE
          d2 = (/3,n*nd/)
-         CALL loadsave_double(0,2,file_id,d2,H5T_NATIVE_DOUBLE,vec,dset,1)
+         CALL save_single(2,file_id,d2,vec,dset)
          WRITE(19,'(3a)') '      <Attribute Type="Vector" Center="Node" Name="',name,'">'
-         WRITE(19,'(a,i0,5a)') '         <DataItem Format="HDF" NumberType="Float" Precision="8" Dimensions="',n*nd,' 3">tomo',dt_str5,'.h5:/',dset,'</DataItem>'
+         WRITE(19,'(a,i0,5a)') '         <DataItem Format="HDF" NumberType="Float" Precision="4" Dimensions="',n*nd,' 3">tomo',dt_str5,'.h5:/',dset,'</DataItem>'
       END IF
       WRITE(19,'(a)') '      </Attribute>'
       END SUBROUTINE savefield

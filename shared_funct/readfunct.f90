@@ -189,6 +189,73 @@
    END SUBROUTINE loadsave_double
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Save dataset, format double in memory and single in the file           !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE save_single(rank,loc_id,dims,buf1,path)
+
+   USE hdf5
+
+   IMPLICIT NONE
+
+   CHARACTER(LEN=*), INTENT(IN) :: path
+   INTEGER     ::   rank,dims(rank)
+   INTEGER(HID_T)  :: loc_id, dataspace_id, dataset_id !Handles
+   INTEGER(HSIZE_T), DIMENSION(1:rank) :: dims1
+   INTEGER     ::   error  ! Error flag
+   DOUBLE PRECISION, DIMENSION(*) :: buf1
+
+   dims1=dims
+   CALL H5Screate_simple_f(rank,dims1,dataspace_id,error)
+   CALL H5Dcreate_f(loc_id, path, H5T_NATIVE_REAL, dataspace_id, dataset_id,error)
+   !Converted to single precision by the HDF5 library
+   CALL H5Dwrite_f (dataset_id, H5T_NATIVE_DOUBLE, buf1, dims1, error)
+   CALL H5Dclose_f (dataset_id, error)
+   CALL H5Sclose_f (dataspace_id, error)
+
+   RETURN
+
+   END SUBROUTINE save_single
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Save the nodes of the cells, compressed if HDF5 was built with zlib    !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE save_connectivity(loc_id,dims,buf1,path)
+
+   USE hdf5
+
+   IMPLICIT NONE
+
+   CHARACTER(LEN=*), INTENT(IN) :: path
+   INTEGER     ::   dims(2)
+   INTEGER(HID_T)  :: loc_id, dataspace_id, dataset_id, plist_id !Handles
+   INTEGER(HSIZE_T), DIMENSION(2) :: dims1,chunk
+   INTEGER     ::   error  ! Error flag
+   LOGICAL     ::   gzip
+   INTEGER, DIMENSION(*) :: buf1
+
+   dims1=dims
+   CALL H5Screate_simple_f(2,dims1,dataspace_id,error)
+   CALL H5Pcreate_f(H5P_DATASET_CREATE_F,plist_id,error)
+   CALL H5Zfilter_avail_f(H5Z_FILTER_DEFLATE_F,gzip,error)
+   IF(gzip .AND. dims(2) > 0) THEN
+      chunk(1) = dims1(1) ; chunk(2) = MIN(dims(2),32768)
+      CALL H5Pset_chunk_f(plist_id,2,chunk,error)
+      CALL H5Pset_shuffle_f(plist_id,error)
+      CALL H5Pset_deflate_f(plist_id,1,error)
+   END IF
+   CALL H5Dcreate_f(loc_id, path, H5T_NATIVE_INTEGER, dataspace_id, dataset_id, error, plist_id)
+   CALL H5Dwrite_f (dataset_id, H5T_NATIVE_INTEGER, buf1, dims1, error)
+   CALL H5Dclose_f (dataset_id, error)
+   CALL H5Pclose_f (plist_id, error)
+   CALL H5Sclose_f (dataspace_id, error)
+
+   RETURN
+
+   END SUBROUTINE save_connectivity
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! Load dataset of a rock properties database, stop if it cannot be read  !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
