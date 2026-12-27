@@ -1,0 +1,326 @@
+"""
+Julia wrapper of D-REX_M: reads, modifies and writes `drexm_input.dat`, runs `drex_m` with
+`mpirun`, or submits it to a PBS queue. No other Julia package is needed.
+
+    include("DREXM.jl"); using .DREXM
+
+    p = read_input("../../cookbooks/2Dcartesian_convection/drexm_input.dat")
+    p["output_dir"] = "my_run"
+    p["Mob(1)"] = 50
+    run_drexm(p; threads = 14)         # run here
+    submit_drexm(p; threads = 28)      # or submit a PBS job
+
+See README.md in this folder.
+"""
+module DREXM
+
+export read_input, write_input, change, changes, run_drexm, submit_drexm, finished
+
+"Folder of ECOMAN, with `D-REX_M/drex_m` and `DATABASES`"
+const ROOT = normpath(joinpath(@__DIR__, "..", ".."))
+
+#--------------------------------------------------------------------------------------------
+# Names of the values in drexm_input.dat, in the order in which read_input_file.f90 reads them
+#--------------------------------------------------------------------------------------------
+
+layer(r)  = ["Xol($r)", "minx2($r)", "maxx2($r)"]
+lpo(r)    = ["stressexp($r)", "Mob($r)", "chi($r)", "lambda($r)", "fractdislrock($r)"]
+tau(r, n) = ["tau($r,$i)" for i in 1:n]
+db(r)     = ["single_crystal_elastic_db($r,$i)" for i in 1:2]
+
+const NAMES = vcat(
+    ["nproc1", "nproc2", "nproc3", "input_dir", "output_dir"],
+    ["Tinit", "Tstp", "Tend", "OutputStep", "timemax"],
+    ["dimensions", "cartspher", "basicstag"],
+    [n for i in 1:3 for n in ("x$(i)min", "x$(i)max", "nx$i", "x$(i)periodic")],
+    [n for i in 1:3 for n in ("mx$(i)min", "mx$(i)max", "mx$(i)stp")],
+    ["size3"],
+    layer(1), lpo(1), tau(1, 5), db(1),
+    layer(2), lpo(2), tau(2, 9), db(2),
+    layer(3), db(3),
+    layer(4), lpo(4), tau(4, 12), db(4),
+    ["Xol(5)"], lpo(5), tau(5, 10), db(5),
+    ["fossilfabric"],
+    [n for i in 1:3 for n in ("mx$(i)minfab", "mx$(i)maxfab")],
+    ["texmod", "drexlpoinitmod", "fsemod", "uppermantlemod", "fractdislmod",
+     "fabrictransformmod", "ptmod", "eosmod", "fractvoigt"])
+
+const FOLDERS = ("input_dir", "output_dir")
+
+const INTEGERS = Set(filter(NAMES) do n
+    occursin(r"^(nproc\d|nx\d|x\dperiodic|size3|single_crystal.*|fossilfabric|\w+mod)$", n) ||
+    n in ("Tinit", "Tstp", "Tend", "OutputStep", "dimensions", "cartspher", "basicstag")
+end)
+
+#--------------------------------------------------------------------------------------------
+# Input file
+#--------------------------------------------------------------------------------------------
+
+"Input file of D-REX_M: all its lines, and the line of each value. See [`read_input`](@ref)"
+struct Input
+    lines::Vector{String}
+    row::Dict{String,Int}
+end
+
+Base.copy(p::Input) = Input(copy(p.lines), p.row)
+Base.keys(p::Input) = NAMES
+Base.haskey(p::Input, name::AbstractString) = haskey(p.row, name)
+
+"""
+    p = read_input(file)
+
+Read an input file of D-REX_M. `p["Tend"]` gives a value, `p["Tend"] = 10` changes it.
+The names are those written after `#` in the file, for example `"lambda(1)"` or `"tau(1,2)"`.
+The two folders are `"input_dir"` and `"output_dir"`. The comments of the file are kept.
+"""
+function read_input(file::AbstractString)
+    lines = readlines(file)
+    row = Dict{String,Int}()
+    n = 0
+    for (i, line) in enumerate(lines)
+        (startswith(line, '#') || isempty(strip(line))) && continue    # as in readfunct.f90
+        n == length(NAMES) && break
+        n += 1
+        name = NAMES[n]
+        if !(name in FOLDERS)
+            m = match(r"#\s*([A-Za-z]\w*(?:\([\d,]+\))?)", line)
+            found = m === nothing ? "no name" : m[1]
+            found == name || error("$file, line $i: expected $name, found $found.\n",
+                "The values must be in the same order as in D-REX_M/drexm_input_default.dat")
+        end
+        row[name] = i
+    end
+    n == length(NAMES) || error("$file: the value of $(NAMES[n+1]) is missing")
+    p = Input(lines, row)
+    foreach(name -> p[name], NAMES)                                    # check all the values
+    return p
+end
+
+"""
+    write_input(file, p)
+
+Write the input file of D-REX_M.
+"""
+write_input(file::AbstractString, p::Input) = (write(file, join(p.lines, '\n') * "\n"); file)
+
+function line_number(p::Input, name::AbstractString)
+    haskey(p.row, name) && return p.row[name]
+    similar = filter(n -> startswith(lowercase(n), lowercase(first(name, 3))), NAMES)
+    error("no value named \"$name\" in the input file",
+          isempty(similar) ? "" : ". Similar names: " * join(similar, ", "))
+end
+
+function Base.getindex(p::Input, name::AbstractString)
+    line = p.lines[line_number(p, name)]
+    name in FOLDERS && return String(rstrip(line))
+    word = String(first(split(line)))
+    value = name in INTEGERS ? tryparse(Int, word) :
+            tryparse(Float64, replace(lowercase(word), 'd' => 'e'))
+    value === nothing && error("wrong value of $name in the input file: $word")
+    return value
+end
+
+function Base.setindex!(p::Input, value, name::AbstractString)
+    i = line_number(p, name)
+    if name in FOLDERS
+        # A relative path starts from the current folder
+        p.lines[i] = folder(abspath(expanduser(String(value))))
+    else
+        m = match(r"^(\s*\S+)(.*)$", p.lines[i])
+        p.lines[i] = lpad(fortran(name, value), length(m[1])) * m[2]
+    end
+    return p
+end
+
+folder(path) = endswith(path, '/') ? path : path * "/"
+
+function fortran(name, value)
+    value isa Real && isfinite(value) || error("$name must be a number, not $(repr(value))")
+    if name in INTEGERS
+        isinteger(value) || error("$name must be an integer, not $value")
+        return string(Int(value))
+    end
+    s = string(Float64(value))
+    return occursin('e', s) ? replace(s, 'e' => 'd') : s * "d0"
+end
+
+"""
+    q = change(p, "Mob(1)" => 50, "output_dir" => "run_50", ...)
+
+Copy of the input `p` with some values changed. `p` stays as it is.
+"""
+function change(p::Input, pairs::Pair...)
+    q = copy(p)
+    for (name, value) in pairs
+        q[name] = value
+    end
+    return q
+end
+
+"""
+    changes(p, q)
+
+Values that are different in the inputs `p` and `q`: a list of `name => (value in p, value in q)`.
+"""
+changes(p::Input, q::Input) = [n => (p[n], q[n]) for n in NAMES if p[n] != q[n]]
+
+function Base.show(io::IO, ::MIME"text/plain", p::Input)
+    println(io, "Input of D-REX_M:")
+    for n in NAMES
+        m = match(r"#\s*[A-Za-z]\w*(?:\([\d,]+\))?\s*:?\s*(.*?)\s*$", p.lines[p.row[n]])
+        println(io, "  ", rpad(n, 32), rpad(p[n], 13), " ", m === nothing || n in FOLDERS ? "" : m[1])
+    end
+end
+Base.show(io::IO, p::Input) = print(io, "Input of D-REX_M (", p["output_dir"], ")")
+
+#--------------------------------------------------------------------------------------------
+# Runs
+#--------------------------------------------------------------------------------------------
+
+nproc(p::Input) = p["nproc1"] * p["nproc2"] * p["nproc3"]
+
+"""
+Prepare a run in `<output_dir>/run`:
+
+    drexm_input.dat     input file
+    D-REX_M/            folder where drex_m runs. Each run has its own, so that several runs
+                        can be active at the same time (drex_m writes cycle.txt there)
+    DATABASES, D-REX_S  links to the folders of ECOMAN, which drex_m reads as ../DATABASES, etc.
+"""
+function prepare(p::Input, root::AbstractString, overwrite::Bool)
+    root = abspath(expanduser(root))
+    exe = joinpath(root, "D-REX_M", "drex_m")
+    isfile(exe) || error("$exe not found: compile D-REX_M with bash_compile")
+    nproc(p) > 0 || error("nproc1, nproc2 and nproc3 must be > 0")
+
+    # Relative paths of the original input file start from the folder D-REX_M
+    q = copy(p)
+    for name in FOLDERS
+        q[name] = normpath(joinpath(root, "D-REX_M", expanduser(p[name])))
+        length(q[name]) <= 470 || error("the path of $name is too long: $(q[name])")
+    end
+    input_dir, output_dir = q["input_dir"], q["output_dir"]
+    for t in p["Tinit"]:p["Tstp"]:p["Tend"]
+        vtp = joinpath(input_dir, "vtp" * lpad(t, 5, '0') * ".h5")
+        isfile(vtp) || error("$vtp not found. Check input_dir, Tinit, Tstp and Tend")
+    end
+    occursin(r"\s", output_dir) && error("output_dir cannot contain spaces: $output_dir")
+
+    rundir = joinpath(output_dir, "run")
+    if !overwrite && isdir(output_dir) &&
+       (ispath(rundir) || any(f -> occursin(r"^Cijkl.*\.h5$", f), readdir(output_dir)))
+        error("$output_dir already contains a run. Change output_dir, or use overwrite = true")
+    end
+
+    mkpath(joinpath(rundir, "D-REX_M"))
+    for name in ("DATABASES", "D-REX_S")
+        link = joinpath(rundir, name)
+        islink(link) && rm(link)
+        symlink(joinpath(root, name), link)
+    end
+    rm(joinpath(rundir, "drexm.log"); force = true)
+    write_input(joinpath(rundir, "drexm_input.dat"), q)
+    return rundir, exe
+end
+
+"""
+    run_drexm(p; threads, mpirun = `mpirun`, root = DREXM.ROOT, overwrite = false)
+
+Run D-REX_M with the input `p` and wait until it ends. The number of MPI processes is
+nproc1 x nproc2 x nproc3. Returns the output folder.
+
+- `threads`: OpenMP threads of each MPI process
+- `mpirun`: launcher with its options, for example `` `mpirun -ppn 2` ``
+- `root`: folder of ECOMAN
+- `overwrite`: allow a run in an output folder that already contains one
+
+The messages of D-REX_M are saved in `<output_dir>/run/drexm.log`.
+"""
+function run_drexm(p::Input; threads::Integer, mpirun::Cmd = `mpirun`, root = ROOT, overwrite = false)
+    rundir, exe = prepare(p, root, overwrite)
+    output_dir, log = dirname(rundir), joinpath(rundir, "drexm.log")
+    # The folder is set after the variable: in Julia 1.6 addenv removes it
+    cmd = addenv(`$mpirun -np $(nproc(p)) $exe ../drexm_input.dat`, "OMP_NUM_THREADS" => string(threads))
+    cmd = Cmd(cmd; dir = joinpath(rundir, "D-REX_M"), ignorestatus = true)
+    println("D-REX_M: ", nproc(p), " MPI processes x ", threads, " threads, output in ", output_dir)
+    time = @elapsed open(log, "w") do io
+        run(pipeline(cmd; stdout = io, stderr = io))
+    end
+    if !finished(output_dir)
+        lines = readlines(log)
+        error("D-REX_M stopped before the end. Last lines of $log:\n",
+              join(lines[max(1, end - 14):end], '\n'))
+    end
+    println("D-REX_M: end of the run, ", round(time; digits = 1), " s")
+    return output_dir
+end
+
+"""
+    finished(output_dir)
+
+`true` if the run in this folder has reached the end. D-REX_M ends without an error code also
+when it stops because of a wrong input, so the last message of its log is searched.
+"""
+function finished(output_dir::AbstractString)
+    log = joinpath(output_dir, "run", "drexm.log")
+    return isfile(log) && any(contains("ELAPSED TIME FOR THE ENTIRE RUN"), eachline(log))
+end
+
+"""
+    submit_drexm(p; threads, nodes = 1, walltime = "02:00:00", queue = "", name = "drex_m",
+                 setup = "", pbs_pro = false, options = String[], submit = true,
+                 mpirun = `mpirun`, root = DREXM.ROOT, overwrite = false)
+
+Write the PBS script `<output_dir>/run/drexm.pbs` and submit it with `qsub`. Returns the
+identifier of the job. To be used on the login node.
+
+- `threads`: OpenMP threads of each MPI process
+- `nodes`: number of nodes. nproc1 x nproc2 x nproc3 must be a multiple of it
+- `setup`: commands to run before D-REX_M, for example `"module load intel hdf5"`
+- `pbs_pro`: `false` asks for the resources as in D-REX_M/pbs_drex_m
+  (`nodes=1:ppn=2:ncpus=28`), `true` with the syntax of PBS Pro and OpenPBS
+  (`select=1:ncpus=56:mpiprocs=2:ompthreads=28`)
+- `options`: other PBS options, for example `["-l mem=50gb", "-A project"]`
+- `submit`: `false` only writes the script, and returns its path
+
+The other arguments are those of [`run_drexm`](@ref).
+"""
+function submit_drexm(p::Input; threads::Integer, nodes::Integer = 1, walltime = "02:00:00",
+                      queue = "", name = "drex_m", setup = "", pbs_pro = false,
+                      options = String[], submit = true, mpirun::Cmd = `mpirun`,
+                      root = ROOT, overwrite = false)
+    np = nproc(p)
+    np % nodes == 0 || error("$np MPI processes cannot be divided equally among $nodes nodes")
+    submit && Sys.which("qsub") === nothing &&
+        error("qsub not found. Use the login node, or submit = false to only write the script")
+    rundir, exe = prepare(p, root, overwrite)
+    ppn = np ÷ nodes
+    resources = pbs_pro ? "select=$nodes:ncpus=$(ppn * threads):mpiprocs=$ppn:ompthreads=$threads" :
+                          "nodes=$nodes:ppn=$ppn:ncpus=$threads"
+    command = Base.shell_escape_posixly(`$mpirun -np $np $exe ../drexm_input.dat`)
+
+    script = joinpath(rundir, "drexm.pbs")
+    open(script, "w") do io
+        println(io, "#!/bin/bash")
+        println(io, "#PBS -N ", name)
+        println(io, "#PBS -l walltime=", walltime)
+        println(io, "#PBS -l ", resources)
+        isempty(queue) || println(io, "#PBS -q ", queue)
+        foreach(o -> println(io, "#PBS ", o), options)
+        println(io, "#PBS -j oe")
+        println(io, "#PBS -o ", joinpath(rundir, "pbs.log"))
+        println(io)
+        isempty(setup) || println(io, setup, "\n")
+        println(io, "export OMP_NUM_THREADS=", threads)
+        println(io, "cd ", joinpath(rundir, "D-REX_M"))
+        println(io, command, " > ../drexm.log 2>&1")
+    end
+    submit || return script
+
+    job = readchomp(`qsub $script`)
+    println("Job ", job, ": ", nodes, " nodes x ", ppn, " MPI processes x ", threads,
+            " threads, output in ", dirname(rundir))
+    return job
+end
+
+end # module

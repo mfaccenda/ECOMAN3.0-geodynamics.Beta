@@ -1,0 +1,13 @@
+#!/bin/bash
+
+#PBS -N drexm_julia
+#PBS -l walltime=02:00:00
+# nodes, MPI processes per node (nproc1 x nproc2 x nproc3 / nodes), threads of each process
+#PBS -l nodes=1:ppn=2:ncpus=14
+
+# All the models of run_drexm.jl in one job, one after the other. To submit one job for each
+# model, run on the login node: julia run_drexm.jl pbs
+
+cd $PBS_O_WORKDIR
+
+julia run_drexm.jl run

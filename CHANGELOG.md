@@ -94,6 +94,7 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
 - `D_REX_M`:
    - trajectories stored as 2 byte displacements (`DREX_TRAJ=0`: as before)
    - D-Rex (texmod = 0): the small strain increments of an aggregate are added until they reach 1%, the maximum strain step of D-Rex, and only then its fabric is updated (2026-12-26). Before, it was updated at every cycle, unless the environment variable `DREX_DSMERGE` was set: this variable has been removed. The rms difference in the anisotropic part of the elastic tensors is 0.1-0.3%. The fabric calculation is up to 4 times faster where the strain in each cycle is much less than 1%, and takes the same time where it is larger
+   - `julia/` (new, 2026-12-27): Julia wrapper that reads and modifies `drexm_input.dat`, runs `drex_m` and submits it to a PBS queue. See `D-REX_M/julia/README.md`
    - runs with a single MPI process
    - aggregates deleted at the start (yin-yang grids) are not processed
    - the unused serial routine `stifftenzsave` has been removed
