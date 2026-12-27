@@ -556,7 +556,7 @@
 
    SUBROUTINE tomography(dt_str5,output_dir)
 
-   USE comvar, ONLY : tomomod,tomolmax,tomondep,tomodep,tomosv,velname,tomofile,Savn,Rhon,X2,nx21,nstepx2,n2last,i2last, &
+   USE comvar, ONLY : tomomod,tomolmax,tomondep,tomodep,tomodvsmodel,velname,tomofile,Savn,Rhon,X2,nx21,nstepx2,n2last,i2last, &
                       deg2rad,timesum
    USE voigt21
    USE icogrid
@@ -721,9 +721,9 @@
       DO k=nd+1,2*nd
          IF(have(2)) THEN
             a = MINVAL(S(2*k,:))
-            !Vsh is given: needs also the absolute Vsv (tomosv = 3)
+            !Vsh is given: needs also the absolute Vsv (tomodvsmodel = 3)
             IF(a > 2d0) THEN
-               IF(have(1) .AND. tomosv == 3 .AND. MINVAL(S(2*k-1,:)) > 2d0) THEN
+               IF(have(1) .AND. tomodvsmodel == 3 .AND. MINVAL(S(2*k-1,:)) > 2d0) THEN
                   S(2*k,:) = 100d0*((S(2*k,:)/S(2*k-1,:))**2 - 1d0)
                ELSE
                   IF(k == nd+1) WRITE(*,'(a)') ' WARNING : tomoxi is a velocity (Vsh): tomovs must be the absolute Vsv. Not compared'
@@ -766,7 +766,7 @@
       IF(j == 1) THEN
          IF(nz == 1) WRITE(21,'(a)')  '# Tomography model: none'
          IF(nz == 2) WRITE(21,'(2a)') '# Tomography model: ',TRIM(tomofile)
-         WRITE(21,'(a,a,a)') '# dVs: ',TRIM(velname(tomosv)),', relative to the average at each depth. xi = Vsh^2/Vsv^2 - 1. azi = azimuthal anisotropy of Vsv, peak to peak'
+         WRITE(21,'(a,a,a)') '# dVs: ',TRIM(velname(tomodvsmodel)),', relative to the average at each depth. xi = Vsh^2/Vsv^2 - 1. azi = azimuthal anisotropy of Vsv, peak to peak'
          WRITE(21,'(a)')    '# corr = correlation (xi: without the average); angle = mean angle between fast directions (deg),'
          WRITE(21,'(a)')    '# weighted by the amplitude of the tomography model (45 = random); rms and averages in %'
       END IF
@@ -889,15 +889,15 @@
 
    CONTAINS
 
-      !S-wave velocity of a node of the grid: Vsv (tomosv = 3), Vsh (4) or Voigt average (5)
+      !S-wave velocity of a node of the grid: Vsv (tomodvsmodel = 3), Vsh (4) or Voigt average (5)
       PURE FUNCTION vsnode(gi) RESULT(v)
       INTEGER, INTENT(IN) :: gi
       DOUBLE PRECISION :: v,n
       !L and N: S-wave moduli for Vsv and Vsh
       v = 0.5d0*(Savn(v44,gi)+Savn(v55,gi))
       n = 0.125d0*(Savn(v11,gi)+Savn(v22,gi)) - 0.25d0*Savn(v12,gi) + 0.5d0*Savn(v66,gi)
-      IF(tomosv == 4) v = n
-      IF(tomosv == 5) v = (2d0*v + n)/3d0
+      IF(tomodvsmodel == 4) v = n
+      IF(tomodvsmodel == 5) v = (2d0*v + n)/3d0
       v = SQRT(v*1d9/Rhon(gi))
       END FUNCTION vsnode
 

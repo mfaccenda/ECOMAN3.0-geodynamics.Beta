@@ -135,7 +135,7 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
    - axis 2 is used as before, axes 1 and 3 are ignored. The PSI and specfem3D files, and `reflectmod`, need the regular grids: they are not available when `icofact` > 0, with a warning
    - the mean Vp and Vs used for `dVp` and `dVs` (`dvpvsmod` = 1) are computed on the whole sphere, not only on the Yin grid
 
-- `VIZTOMO` (2026-12-26): comparison of global models with tomography models (`tomography.f90`, new). It needs the icosahedral grid (`icofact` >= 1) and is selected with the optional lines at the end of `viztomo_input.dat` (`tomomod`, `tomolmax`, `tomodep`, `tomofile`, `tomovs`, `tomosv`, `tomoxi`, `tomoazi`, `tomophi`)
+- `VIZTOMO` (2026-12-26): comparison of global models with tomography models (`tomography.f90`, new). It needs the icosahedral grid (`icofact` >= 1) and is selected with the optional lines at the end of `viztomo_input.dat` (`tomomod`, `tomolmax`, `tomodep`, `tomofile`, `tomovs`, `tomodvsmodel`, `tomoxi`, `tomoazi`, `tomophi`)
    - S-wave anomaly, radial anisotropy (N/L - 1) and azimuthal anisotropy (G/L, i.e. peak-to-peak variation of Vsv), all in %, at the chosen depths. Both models are filtered to spherical harmonic degrees <= `tomolmax`, with generalised harmonics for the azimuthal anisotropy
    - `tomofile` can be a NetCDF-4 file, as those of the EarthScope EMC catalogue, read with the HDF5 library (which must include zlib), or a text file as SL2016svA (Schaeffer et al., 2016)
    - output: `tomo*.h5` and `XDMF.tomo*.xmf` (both models and the angle between their fast directions on spheres at all depths; use the filter Threshold with Depth in Paraview), `tomo*.txt` (correlation, mean angle, rms at each depth)
@@ -155,8 +155,8 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
    - options 1 and 2 do not change. Option 1 uses the isotropic part of the whole elastic tensor, so it differs from option 5 when the tensor is anisotropic
    - nodes that are not sufficiently deformed (`ln_fse < ln_fse_min`) are isotropic, as for `radialmod`
 
-- `VIZTOMO` (2026-12-27): `tomosv` has the same numbers as `dvpvsmod`: 3 = Vsv, 4 = Vsh (new), 5 = isotropic Vs (Voigt average of both). Before, 1 = Vsv and 2 = Voigt average: these values now stop the run with a message. `dVs` in the `tomo` files is the anomaly of the same velocity
-   - `tomoxi` given as Vsh is compared only with `tomosv` = 3, because it needs the absolute Vsv in `tomovs`
+- `VIZTOMO` (2026-12-27): `tomosv` is now `tomodvsmodel`, the velocity of the geodynamic model used for `dVs` in the `tomo` files, and has the same numbers as `dvpvsmod`: 3 = Vsv, 4 = Vsh (new), 5 = isotropic Vs (Voigt average of both). Before, 1 = Vsv and 2 = Voigt average: files with `tomosv` or with these values stop with a message.
+   - `tomoxi` given as Vsh is compared only with `tomodvsmodel` = 3, because it needs the absolute Vsv in `tomovs`
 
 Corrections (2026-12-26) in `D_REX_M`, included in the new calculation of the velocity gradient:
    - 2D models: the velocity gradient was wrong in the cells next to the non-periodic boundaries, because the derivatives normal to the boundary were 0 at the boundary nodes

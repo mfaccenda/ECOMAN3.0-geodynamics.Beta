@@ -197,7 +197,7 @@
       if(tomomod > 0) then
          write(*,"(a,i1)"),' tomomod :         ',tomomod
          write(*,"(a,i0)"),' tomolmax :        ',tomolmax
-         write(*,"(a,i0,3a)"),' tomosv :          ',tomosv,' (',trim(velname(tomosv)),')'
+         write(*,"(a,i0,3a)"),' tomodvsmodel :    ',tomodvsmodel,' (',trim(velname(tomodvsmodel)),')'
          write(*,"(a,100f7.1)"),' tomodep (km) : ',tomodep(1:tomondep)
          if(tomomod == 2) write(*,"(a,a)"),' tomofile :        ',trim(tomofile)
          if(tomomod == 2) write(*,"(8a)"),' tomovs, tomoxi, tomoazi, tomophi : ',trim(tomovs),', ',trim(tomoxi),', ',trim(tomoazi),', ',trim(tomophi)
@@ -222,7 +222,7 @@
 
    SUBROUTINE read_tomo_input
 
-   USE comvar, ONLY : tomomod,tomolmax,tomondep,tomodep,tomosv,tomofile,tomovs,tomoxi,tomoazi,tomophi
+   USE comvar, ONLY : tomomod,tomolmax,tomondep,tomodep,tomodvsmodel,tomofile,tomovs,tomoxi,tomoazi,tomophi
 
    IMPLICIT NONE
 
@@ -231,7 +231,7 @@
    CHARACTER(500) :: val
    CHARACTER(20) :: name
 
-   tomomod = 0 ; tomolmax = 20 ; tomondep = 0 ; tomosv = 3
+   tomomod = 0 ; tomolmax = 20 ; tomondep = 0 ; tomodvsmodel = 3
    tomofile = 'none' ; tomovs = 'none' ; tomoxi = 'none' ; tomoazi = 'none' ; tomophi = 'none'
 
    DO
@@ -248,9 +248,9 @@
       SELECT CASE(TRIM(name))
          CASE('tomomod')  ; READ(val,*,IOSTAT=ier1) tomomod
          CASE('tomolmax') ; READ(val,*,IOSTAT=ier1) tomolmax
-         CASE('tomosv')
-            READ(val,*,IOSTAT=ier1) tomosv
-            IF(tomosv < 3 .OR. tomosv > 5) ier1 = 1
+         CASE('tomodvsmodel')
+            READ(val,*,IOSTAT=ier1) tomodvsmodel
+            IF(tomodvsmodel < 3 .OR. tomodvsmodel > 5) ier1 = 1
          CASE('tomofile') ; tomofile = val
          CASE('tomovs')   ; tomovs = val
          CASE('tomoxi')   ; tomoxi = val
@@ -272,7 +272,8 @@
       END SELECT
       IF(ier1 /= 0) THEN
          write(*,"(2a)") ' ERROR : wrong line in the input file: ',TRIM(str)
-         IF(TRIM(name) == 'tomosv') write(*,"(a)") ' tomosv must be 3 (Vsv), 4 (Vsh) or 5 (Voigt average Vs), as dvpvsmod'
+         IF(TRIM(name) == 'tomosv') write(*,"(a)") ' tomosv is now tomodvsmodel: 3 (Vsv), 4 (Vsh) or 5 (Voigt average Vs), as dvpvsmod'
+         IF(TRIM(name) == 'tomodvsmodel') write(*,"(a)") ' tomodvsmodel must be 3 (Vsv), 4 (Vsh) or 5 (Voigt average Vs), as dvpvsmod'
          IF(TRIM(name) == 'tomodep') write(*,"(a)") ' The depths (km) must be increasing'
          stop
       END IF

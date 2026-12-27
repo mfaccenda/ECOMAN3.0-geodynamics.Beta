@@ -85,10 +85,10 @@
       0  # tomomod: 0 = no; 1 = filter this model; 2 = filter and compare with tomofile
      20  # tomolmax: maximum spherical harmonic degree (half wavelength = 20000 km / degree)
  80 110 150 200 260 330  # tomodep: depths (km), increasing. This model is averaged along the radius, with weights decreasing linearly to 0 at the next depths
+      3  # tomodvsmodel: velocity of this geodynamic model used for dVs in the tomo files: (3) Vsv, (4) Vsh, (5) isotropic Vs (Voigt average of Vsv and Vsh), as in dvpvsmod. If tomomod = 2, choose the same velocity as tomovs
 
 /path/to/CAM2016Vsv-400.r0.0-n4c.nc  # tomofile
-  Vsv    # tomovs: S-wave velocity or its anomaly in % (none = not available)
-  3      # tomosv: tomovs is (3) Vsv, (4) Vsh or (5) isotropic Vs (Voigt average of Vsv and Vsh), as in dvpvsmod. Also selects dVs of this model
+  Vsv    # tomovs: name in tomofile of the S-wave velocity or of its anomaly in % (none = not available)
   none   # tomoxi: radial anisotropy Vsh^2/Vsv^2, or in %, or Vsh if tomovs is the absolute Vsv
   azamp  # tomoazi: azimuthal anisotropy of Vsv, peak to peak in %
   az     # tomophi: fast direction, degrees from North towards East
