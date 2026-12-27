@@ -231,7 +231,7 @@
    CHARACTER(500) :: val
    CHARACTER(20) :: name
 
-   tomomod = 0 ; tomolmax = 20 ; tomondep = 0 ; tomosv = 1
+   tomomod = 0 ; tomolmax = 20 ; tomondep = 0 ; tomosv = 3
    tomofile = 'none' ; tomovs = 'none' ; tomoxi = 'none' ; tomoazi = 'none' ; tomophi = 'none'
 
    DO
@@ -250,7 +250,7 @@
          CASE('tomolmax') ; READ(val,*,IOSTAT=ier1) tomolmax
          CASE('tomosv')
             READ(val,*,IOSTAT=ier1) tomosv
-            IF(tomosv < 1 .OR. tomosv > 3) ier1 = 1
+            IF(tomosv < 3 .OR. tomosv > 5) ier1 = 1
          CASE('tomofile') ; tomofile = val
          CASE('tomovs')   ; tomovs = val
          CASE('tomoxi')   ; tomoxi = val
@@ -272,7 +272,7 @@
       END SELECT
       IF(ier1 /= 0) THEN
          write(*,"(2a)") ' ERROR : wrong line in the input file: ',TRIM(str)
-         IF(TRIM(name) == 'tomosv') write(*,"(a)") ' tomosv must be 1, 2 or 3'
+         IF(TRIM(name) == 'tomosv') write(*,"(a)") ' tomosv must be 3 (Vsv), 4 (Vsh) or 5 (Voigt average Vs), as dvpvsmod'
          IF(TRIM(name) == 'tomodep') write(*,"(a)") ' The depths (km) must be increasing'
          stop
       END IF

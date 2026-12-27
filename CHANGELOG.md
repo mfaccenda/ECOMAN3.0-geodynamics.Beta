@@ -149,14 +149,14 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
 
 - `VIZTOMO` (2026-12-26): with `azimod` = 1 the azimuthal anisotropy (`azianis` files of 3D models, `eulerian` files of 2D models) is the peak-to-peak variation of Vsv with azimuth in %, 100*sqrt(Gc^2+Gs^2)/L, as in the `tomo` files. Before, it was sqrt(Gc^2+Gs^2) in GPa. The scale bar is now 1% (before, 1 GPa)
 
-- `VIZTOMO` (2026-12-27): new options for `Vs` and `dVs` of the Eulerian grid: 3 = Vsv, 4 = Vsh, 5 = isotropic Vs from the Voigt average of both, ((2*Vsv^2 + Vsh^2)/3)^0.5, as `tomosv` = 2
+- `VIZTOMO` (2026-12-27): new options for `Vs` and `dVs` of the Eulerian grid: 3 = Vsv, 4 = Vsh, 5 = isotropic Vs from the Voigt average of both, ((2*Vsv^2 + Vsh^2)/3)^0.5
    - `vpvsmod` = 3, 4, 5: velocity written in `Vs`. `Vp` is isotropic. The anomalies follow it when `dvpvsmod` = 1 or 2
    - `dvpvsmod` = 3, 4, 5: velocity used for `dVs`, relative to its horizontal average, whatever the velocity in `Vs`. For example, `vpvsmod` = 1 and `dvpvsmod` = 3 give the isotropic Vs and the anomaly of Vsv
    - options 1 and 2 do not change. Option 1 uses the isotropic part of the whole elastic tensor, so it differs from option 5 when the tensor is anisotropic
    - nodes that are not sufficiently deformed (`ln_fse < ln_fse_min`) are isotropic, as for `radialmod`
 
-- `VIZTOMO` (2026-12-27): `tomosv` = 3 for the comparison with tomography models of Vsh. `dVs` in the `tomo` files is the anomaly of Vsv (1), of their Voigt average (2) or of Vsh (3)
-   - `tomoxi` given as Vsh is compared only with `tomosv` = 1, because it needs the absolute Vsv in `tomovs`
+- `VIZTOMO` (2026-12-27): `tomosv` has the same numbers as `dvpvsmod`: 3 = Vsv, 4 = Vsh (new), 5 = isotropic Vs (Voigt average of both). Before, 1 = Vsv and 2 = Voigt average: these values now stop the run with a message. `dVs` in the `tomo` files is the anomaly of the same velocity
+   - `tomoxi` given as Vsh is compared only with `tomosv` = 3, because it needs the absolute Vsv in `tomovs`
 
 Corrections (2026-12-26) in `D_REX_M`, included in the new calculation of the velocity gradient:
    - 2D models: the velocity gradient was wrong in the cells next to the non-periodic boundaries, because the derivatives normal to the boundary were 0 at the boundary nodes
