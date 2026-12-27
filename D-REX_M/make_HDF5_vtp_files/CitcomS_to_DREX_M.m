@@ -6,10 +6,25 @@
 %deformation accommodated by dislocation creep (Fd).
 %
 %Set the parameters in section A and the numbers of the files in section C
+%
+%Steps:
+% A)  parameters
+% B)  CITCOMs grid, PREM pressure and output grid
+% C)  for each file: read the fields of each cap, convert the units and
+%     compute Fd from the stress, the temperature and the grain size
+% C1) gridmod = 1: save them as they are
+% C2) gridmod = 2,3: interpolate them on the Yin-Yang grid
+% D)  figures of one layer, to check the result
+% E)  save the grid, the fields and the time
+%
+%Order of the nodes in the vtp files: the radial nodes vary fastest, then
+%longitude and colatitude, and then the caps, or the Yin and Yang grids
 
 close all
 clear
 
+%Angles are in radians in the CITCOMs files and in the vtp files, in degrees
+%in drexm_input.dat
 rad2deg=  180/pi;
 deg2rad = pi/180;
 
@@ -60,6 +75,7 @@ if(gridmod ~= 1 && gridmod ~= 2 && gridmod ~= 3)
 end
 
 %% B) Read CITCOMs coordinate file and define the output grid
+%coord(1:3,:,:,:,:) = colatitude, longitude (radians) and radius (between 0 and 1)
 fname = [path, 'GDA.h5'];
 coord = h5read(fname,'/coord');
 
@@ -71,6 +87,8 @@ nodenumA = nr*nlon*ncolat;
 rcit = double(squeeze(coord(3,:,1,1,1))) * earth_radius; rcit = rcit(:);
 
 %PREM pressure (Pa) along the radial axis
+%idx = first line of PREM deeper than the node. Linear interpolation with the
+%line above it, and conversion from GPa to Pa
 PrPREM = zeros(nr,1);
 for i = 1 : nr
     idx = find((PREM(:,2)*1e3) < rcit(i),1);
@@ -87,6 +105,7 @@ if(gridmod == 1)
 
     %Original CITCOMs grid
     r = rcit;
+    %Longitude and colatitude do not change along the radius: one value for each column
     colatcap = double(reshape(coord(1,1,:,:,:),nlon,ncolat,ncaps));
     loncap   = double(reshape(coord(2,1,:,:,:),nlon,ncolat,ncaps));
 
@@ -98,6 +117,8 @@ else
 
     %YIN-YANG grids: same as in drexm_input.dat
 
+    %Each of the two grids covers 270° along longitude and 90° along colatitude,
+    %plus one node on each side, where the grids overlap
     %Axis 1: longitude
     dphi=270/(phinum-1-2);
     phi=-135-dphi:dphi:135+dphi;
@@ -129,6 +150,8 @@ else
         rnum,r(1),r(end),min(diff(r)),max(diff(r)),...
         colatnum,colat(1)*rad2deg,colat(end)*rad2deg,dcolat*rad2deg);
 
+    %D-REX_M rotates the velocity from a grid to the other with the coefficients
+    %koef1,koef2: write the nodes where they cannot be computed
     for i = 1:phinum
         for j = 1:colatnum
             [lr,cr]=yin2yang(phi(i),colat(j));
@@ -168,6 +191,7 @@ names = {'V1','V2','V3','Tk','Pr','Fd'};
 %% C) Read CITCOMs output checkpoint files
 for f = 20400:20400
 
+    %fname = CITCOMs file, fout = D-REX_M file
     fname = [path, 'GDA.',num2str(f,'%05d'),'.h5'];
 
     %Read time
@@ -187,6 +211,7 @@ for f = 20400:20400
         layer = zeros(nlon,ncolat,ncaps,length(names));
     else
         %D-REX_M input arrays
+        %wt = sum of the weights at each node. Yin nodes: 1:nodenum, Yang nodes: nodenum+1:2*nodenum
         wt=zeros(nodenum*2,1); V1 = wt; V2=V1; V3=V1; Tk = V1; Pr=V1; Fd=V1;
     end
 
@@ -202,10 +227,12 @@ for f = 20400:20400
         %Extract information for the given cap and vectorize arrays
         x = coord(:,:,:,:,cap);
 
+        %(suffix A = CITCOMs nodes)
         colatA = double(x(1,:,:,:)); colatA = colatA(:);
         phiA   = double(x(2,:,:,:)); phiA = phiA(:);
         rA     = double(x(3,:,:,:)) * earth_radius; rA = rA(:);
 
+        %Convert the velocity and the temperature to SI units
         vel = velocity * velocity_scale;
         V1A = double(vel(2,:,:,:)); V1A = V1A(:); %Vlon   in D-REX_M is V1, while in CITCOMs is V2
         V2A = double(vel(3,:,:,:)); V2A = V2A(:); %Vrad   in D-REX_M is V2, while in CITCOMs is V3
@@ -213,6 +240,7 @@ for f = 20400:20400
         TkA = 273.15 + double(temperature(:)) * 2000; %Unscale temperature and add adiabatic gradient
         TkA = TkA + 5e-4*(earth_radius - rA); %add adiabatic gradient 0.5 K/km.
         viscA = double(viscosity(:)) * eta_ref; %Pa s
+        %Dynamic pressure of CITCOMs and stress, in Pa
         PrA = double(pressure) * stress_scale;
         ss = stress * stress_scale;
 
@@ -225,7 +253,7 @@ for f = 20400:20400
         s13 = double(squeeze(ss(5,:,:,:))); % sigma_theta_r, sigma_r_theta
         s23 = double(squeeze(ss(6,:,:,:))); % sigma_fi_r, sigma_r_fi
 
-        %Set PREM pressure
+        %Set PREM pressure: from here PrA is the total pressure that is saved in the vtp file
         PrA = repmat(PrPREM,nlon*ncolat,1);
 
         %Second invariant of deviatoric stress tensor
@@ -278,6 +306,9 @@ for f = 20400:20400
 
         end
 
+        %Each CITCOMs node gives its values to the 4 nodes of the Yin-Yang cell around it, with
+        %the weights of the bilinear interpolation. The sum is then divided by the sum of the
+        %weights (normalization). No interpolation along the radius: the radial nodes are the same
         for i = 1 : 1 : rnum*nlon*ncolat
 
             %Keep longitude in the -pi < lon < pi range
@@ -299,6 +330,7 @@ for f = 20400:20400
 
                     if pp >= phimin && pp <= phimax && cc >= colatmin && cc <= colatmax
 
+                        %Cell (i1,i3) that contains the node
                         i1 = floor((pp-phimin)/dphi)+1;
                         if(i1 < 1); i1 = 1; end
                         if(i1 > phinum-1); i1 = phinum-1; end
@@ -315,6 +347,7 @@ for f = 20400:20400
                         if(i3 > colatnum-1); i3 = colatnum-1; end
 
 
+                        %Position in the cell (0-1), and index i4 of the first of its nodes
                         d1 = (pp - phi(i1))/dphi;
                         d3 = (cc - colat(i3))/dcolat;
 
@@ -412,7 +445,8 @@ for f = 20400:20400
 
     end
 
-    %Normalization
+    %Yin-Yang grid: complete the fields. Three steps: normalization, empty nodes, boundary nodes
+    %Normalization: divide by the sum of the weights. The nodes without weights are empty
     enum = 0;
     for yy = 1:2
         for i1=1:phinum
@@ -440,7 +474,8 @@ for f = 20400:20400
         end
     end
 
-    %Fill empty cells
+    %Fill empty cells with the mean of the nodes around them (they are present when the
+    %Yin-Yang grid is finer than the CITCOMs grid)
     if(1==1)
 
         for yy = 1:2
@@ -501,7 +536,8 @@ for f = 20400:20400
 
     end
 
-    %Boundary nodes
+    %Boundary nodes: they receive values only from the cells on their inner side. The values are
+    %then interpolated from the other grid, where these nodes are inside
     for yy = 1:2
         for i1=1:phinum
             for i2=1:rnum
@@ -511,6 +547,7 @@ for f = 20400:20400
 
                     if(i1==1 || i1==phinum || i3==1 || i3==colatnum)
 
+                        %Position in the other grid (pp,cc), its cell (i11,i33) and the first node i44
                         [pp,cc]=yin2yang(phi(i1),colat(i3));
 
                         i11 = floor((pp-phimin)/dphi)+1;
@@ -723,7 +760,13 @@ title([titlename,' - R = ',num2str(R/1e3), ' km'])
 end
 
 
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+%Longitude and colatitude (radians) of a point of a grid in the other grid. The
+%Yang grid is the Yin grid rotated: x -> -x, y -> z, z -> y. The same function is used
+%from Yin to Yang and from Yang to Yin
 function [pp,cc]=yin2yang(p,c)
+%cosmc = cosine of the new colatitude, limited to avoid rounding errors
 sinl=sin(p);
 cosl=cos(p);
 sinc=sin(c);
@@ -738,6 +781,9 @@ cc=acos(cosmc);
 end
 
 
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+%Preliminary Reference Earth Model. Only radius and pressure are used here
 function [PREM] = prem
 
 %Depth(km) Radius(km) vp(km/s) vs(km/s) ρ(g/cm3) Qµ Qκ P(GPa) 

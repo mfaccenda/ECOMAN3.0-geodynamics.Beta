@@ -10,6 +10,18 @@ It needs numpy, scipy, h5py and matplotlib.
 
 Set the parameters in section A, then run:  python3 CitcomS_to_DREX_M.py
 """
+# Steps:
+# A)  parameters
+# B)  CITCOMs grid, PREM pressure and output grid
+# C)  for each file: read the fields of each cap, convert the units and
+#     compute Fd from the stress, the temperature and the grain size (readcap)
+# C1) gridmod = 1: save them as they are
+# C2) gridmod = 2,3: interpolate them on the Yin-Yang grid
+# D)  figure of one layer, to check the result
+# E)  save the grid, the fields and the time
+#
+# Order of the nodes in the vtp files: the radial nodes vary fastest, then
+# longitude and colatitude, and then the caps, or the Yin and Yang grids
 import time as clock
 
 import h5py
@@ -66,6 +78,7 @@ t_conversion = earth_radius**2/therm_diff  # To sec
 # Duration of the flow of the first file (s): D-REX_M uses it only for Tinit
 dt = sec2year*1e5
 
+# Fields of the vtp files
 names = ('V1', 'V2', 'V3', 'Tk', 'Pr', 'Fd')
 
 # FUNCTIONS ###################################################################
@@ -107,6 +120,8 @@ def olivinefd(eII, T, P, d):
 
 def yin2yang(p, c):
     """Longitude and colatitude (radians) of a point of a grid in the other grid"""
+    # The Yang grid is the Yin grid rotated: x -> -x, y -> z, z -> y. The same
+    # function is used from Yin to Yang and from Yang to Yin
     pp = np.arctan2(np.cos(c), -np.sin(c)*np.cos(p))
     cc = np.arccos(np.clip(np.sin(p)*np.sin(c), -1, 1))
     return pp, cc
@@ -126,6 +141,7 @@ def prempressure(r):
         4400.0, 85.5, 4300.0, 90.6, 4200.0, 95.8, 4100.0, 101.1, 4000.0, 106.4,
         3900.0, 111.9, 3800.0, 117.4, 3700.0, 123.0, 3630.0, 127.0,
         3600.0, 128.8, 3500.0, 134.6, 3480.0, 135.8]).reshape(-1, 2)
+    # np.interp needs increasing radii: the table is read from the last line
     return np.interp(r, PREM[::-1, 0]*1e3, PREM[::-1, 1])*1e9
 
 
@@ -134,6 +150,7 @@ def readcap(fid, x, cap, PrPREM):
     nr = x.shape[-2]
     rA = x[..., 2].astype(float).reshape(-1, nr)*earth_radius
 
+    # Velocity to m/s
     vel = fid['velocity'][cap].astype(float)*velocity_scale
     V1A = vel[..., 1].reshape(-1, nr)  # Vlon   in D-REX_M is V1, while in CITCOMs is V2
     V2A = vel[..., 2].reshape(-1, nr)  # Vrad   in D-REX_M is V2, while in CITCOMs is V3
@@ -174,10 +191,12 @@ def plotlayer(lon, colat, R, layer, fname):
     def xyz(p, c):
         return np.stack([np.sin(c)*np.cos(p), np.sin(c)*np.sin(p), np.cos(c)], -1)
 
+    # Points of the map, every 0.5 degrees, and the closest node of each of them
     p, c = np.meshgrid(np.radians(np.arange(-179.75, 180, 0.5)),
                        np.radians(np.arange(0.25, 180, 0.5)))
     node = cKDTree(xyz(lon.ravel(), colat.ravel())).query(xyz(p, c))[1]
 
+    # Velocities: colors symmetric around 0. Other fields: from the minimum to the maximum
     units = dict(V1=' (m/s)', V2=' (m/s)', V3=' (m/s)', Tk=' (K)', Pr=' (Pa)', Fd='')
     fig = plt.figure(figsize=(15, 7.2), constrained_layout=True)
     for n, q in enumerate(names):
@@ -225,6 +244,7 @@ PrPREM = prempressure(rcit)
 if gridmod == 1:
 
     # Original CITCOMs grid
+    # Longitude and colatitude do not change along the radius: one value for each column
     r = rcit
     colatcap, loncap = np.moveaxis(coord[:, :, :, 0, :2].astype(float), -1, 0)
 
@@ -236,6 +256,8 @@ else:
 
     # YIN-YANG grids: same as in drexm_input.dat
 
+    # Each of the two grids covers 270 degrees along longitude and 90 along colatitude,
+    # plus one node on each side, where the grids overlap
     # Axis 1: longitude, axis 3: colatitude (radians)
     dphi = np.radians(270/(phinum - 1 - 2))
     phi = np.radians(-135) + dphi*np.arange(-1, phinum - 1)
@@ -273,6 +295,7 @@ iplot = np.abs(r - (earth_radius - depthplot*1e3)).argmin()
 
 for f in range(fstart, fend + 1, fstep):
 
+    # CITCOMs file, and time in seconds
     fid = h5py.File(path + 'GDA.%05d.h5' % f, 'r')
     time = float(np.ravel(fid.attrs['time'])[0])*t_conversion
 
@@ -291,6 +314,7 @@ for f in range(fstart, fend + 1, fstep):
     for cap in range(ncaps):
 
         tic = clock.time()
+        # Read the fields of the cap, converted in SI units
         x = coord[cap]
         FA = readcap(fid, x, cap, PrPREM)
 
@@ -323,6 +347,10 @@ for f in range(fstart, fend + 1, fstep):
         phiA = x[:, :, 0, 1].astype(float).ravel()
         phiA = np.where(phiA > np.pi, phiA - 2*np.pi, phiA)
 
+        # Each CITCOMs column gives its values to the 4 columns of the Yin-Yang cell
+        # around it, with the weights of the bilinear interpolation. The sum is then
+        # divided by the sum of the weights (normalization). No interpolation along
+        # the radius: the radial nodes are the same
         for yy in range(2):
 
             # Coord. of the columns in the YIN and YANG grids
@@ -330,12 +358,14 @@ for f in range(fstart, fend + 1, fstep):
             m = np.nonzero((pp >= phi[0]) & (pp <= phi[-1]) & (cc >= colat[0]) & (cc <= colat[-1]))[0]
             pp, cc = pp[m], cc[m]
 
+            # Cell (i1,i3) that contains the column, and position in the cell (0-1)
             i1 = np.clip(np.floor((pp - phi[0])/dphi).astype(int), 0, phinum - 2)
             i3 = np.clip(np.floor((cc - colat[0])/dcolat).astype(int), 0, colatnum - 2)
             d1 = (pp - phi[i1])/dphi
             d3 = (cc - colat[i3])/dcolat
 
-            # Weights of the columns for the 4 nodes of their cell
+            # Weights of the columns for the 4 nodes of their cell. W = sparse matrix:
+            # W @ values of the CITCOMs columns = sums at the Yin-Yang columns
             i4 = colnum*yy + i1 + i3*phinum
             row = np.concatenate([i4, i4 + 1, i4 + phinum, i4 + phinum + 1])
             w = np.concatenate([(1 - d1)*(1 - d3), d1*(1 - d3), (1 - d1)*d3, d1*d3])
@@ -362,22 +392,25 @@ for f in range(fstart, fend + 1, fstep):
 
     else:
 
-        # Normalization. Arrays (Yin and Yang, colat, lon, radial nodes)
+        # Normalization: divide by the sum of the weights. Arrays (Yin and Yang, colat, lon, radial nodes)
         shape = (2, colatnum, phinum, rnum)
         wt = wt.reshape(shape)
         for q in names:
             F[q] = F[q].reshape(shape)/np.where(wt != 0, wt, 1)
 
-        # Fill empty nodes with the mean of the nodes around them
+        # Fill empty nodes with the mean of the nodes around them (they are present
+        # when the Yin-Yang grid is finer than the CITCOMs grid)
         empty = np.argwhere(wt.transpose(0, 2, 3, 1) == 0)  # yy, i1, i2, i3
         if len(empty):
             print(' Empty nodes: %d' % len(empty))
         for yy, i1, i2, i3 in empty:
+            # s = 3 x 3 x 3 nodes with the empty node (= 0) at the center
             s = (yy, slice(max(i3 - 1, 0), i3 + 2), slice(max(i1 - 1, 0), i1 + 2), slice(max(i2 - 1, 0), i2 + 2))
             for q in names:
                 F[q][yy, i3, i1, i2] = F[q][s].sum()/(F[q][s].size - 1)
 
-        # Boundary nodes: interpolated from the other grid
+        # Boundary nodes: they receive values only from the cells on their inner side. The
+        # values are then interpolated from the other grid, where these nodes are inside
         i3, i1 = np.meshgrid(np.arange(colatnum), np.arange(phinum), indexing='ij')
         b = (i1 == 0) | (i1 == phinum - 1) | (i3 == 0) | (i3 == colatnum - 1)
         i1, i3 = i1[b], i3[b]

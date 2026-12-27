@@ -154,6 +154,8 @@ Corrections (2026-12-26) in `D_REX_M`, included in the new calculation of the ve
    - 2D models in polar coordinates with ODFTEX: the condition of incompressibility was applied to the derivatives along Phi and R of the Cartesian components, which have different units
    - staggered grids (`basicstag` = 2): the shear components of the velocity gradient were not interpolated between the nodes. In 3D also the velocity was not interpolated in half of each cell, which gave wrong paths of the aggregates
 
+Comments (2026-12-27): the new files explain the calculation step by step. Only comments have changed, not the code: `D-REX_M/fabric.f90`, `fegrid.f90`, `odfdrx.f90`, `julia/DREXM.jl`, `julia/run_drexm.jl`, `make_HDF5_vtp_files/CitcomS_to_DREX_M.m` and `.py`, `shared_funct/initorient.f90`, `VIZTOMO/tomography.f90`, `icogrid.f90`, `voigt21.f90`, `tests/compare_rates/compare_rates.f90`
+
 Corrections (2026-12-26) in `VIZTOMO`:
    - `dec.f90` (also `D_REX_S`): symmetry axis of tensors with two equal eigenvalues, such as those of the layered model (STILWE). The axis was wrong or missing for most of the aggregates (70% in the 3D slab cookbook). Tensors without this symmetry give the same results as before
    - `loadgrad.f90`: the velocity gradient at the non-periodic boundaries of 3D models was not initialised. It is used by the DEM model, and gave wrong tensors or NaN in the cells next to the boundaries

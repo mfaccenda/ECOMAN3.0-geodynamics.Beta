@@ -48,6 +48,21 @@
 !!! Scalars: ordinary harmonics. Azimuthal anisotropy (2 psi terms):       !!!
 !!! generalized harmonics, so that the result does not depend on the local !!!
 !!! reference frame and there are no problems at the poles.                !!!
+!!!                                                                        !!!
+!!! The azimuthal anisotropy is stored as a complex number, with modulus = !!!
+!!! amplitude and phase = 2 * angle (from East to North) of the fast       !!!
+!!! direction. Directions at 180 degrees have then the same number, and the!!!
+!!! numbers can be summed and averaged                                     !!!
+!!!                                                                        !!!
+!!! Steps of the subroutine tomography:                                    !!!
+!!! 1) load the tomography model (tomomod = 2)                             !!!
+!!! 2) depths and maximum degree allowed by the grid                       !!!
+!!! 3) average of this model along the radius, around each depth           !!!
+!!! 4) dVs, radial and azimuthal anisotropy of this model at each depth    !!!
+!!! 5) the same for the tomography model, interpolated on the same nodes   !!!
+!!! 6) filter both models by spherical harmonic degree                     !!!
+!!! 7) correlation, amplitudes and angles between the two models (.txt)    !!!
+!!! 8) save the filtered models for Paraview (.h5 and .xmf)                !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    MODULE tomomodule
@@ -74,6 +89,7 @@
    DOUBLE PRECISION, INTENT(OUT) :: e(3),n(3)
    DOUBLE PRECISION :: lon
 
+   !East from the longitude ; North = x * East (vector product)
    lon = atan2(x(2),x(1))
    e = (/-sin(lon),cos(lon),0d0/)
    n = (/x(2)*e(3)-x(3)*e(2), x(3)*e(1)-x(1)*e(3), x(1)*e(2)-x(2)*e(1)/)
@@ -90,14 +106,17 @@
    DOUBLE PRECISION :: a,b,c,d,re,im,r
    COMPLEX(8) :: f
 
-   !Direction of the great circle in xj (a,b) and in xi (c,d)
+   !The direction of the great circle is a+ib in xj and c+id in xi, with respect to the local East and North. Along the great
+   !circle a direction keeps a constant angle with it: from xj to xi its phase changes by the angle between a+ib and c+id
    a =  xi(1)*ej(1)+xi(2)*ej(2)+xi(3)*ej(3)
    b =  xi(1)*nj(1)+xi(2)*nj(2)+xi(3)*nj(3)
    c = -xj(1)*ei(1)-xj(2)*ei(2)-xj(3)*ei(3)
    d = -xj(1)*ni(1)-xj(2)*ni(2)-xj(3)*ni(3)
+   !re + i*im = (c+id)*conjugate(a+ib). f is its square, with modulus 1: the phase of the 2 psi terms changes by 2 * angle
    re = c*a + d*b
    im = d*a - c*b
    r  = re*re + im*im
+   !Same point, or opposite points: no change
    IF(r > 1d-26) THEN
       f = CMPLX((re*re-im*im)/r,2d0*re*im/r,8)
    ELSE
@@ -120,6 +139,7 @@
    w = 0d0
    DO t=1,ntico
       a = xico(:,trico(1,t)) ; b = xico(:,trico(2,t)) ; c = xico(:,trico(3,t))
+      !Area of the spherical triangle = solid angle, from the triple product of its nodes. One third to each node
       v = a(1)*(b(2)*c(3)-b(3)*c(2)) + a(2)*(b(3)*c(1)-b(1)*c(3)) + a(3)*(b(1)*c(2)-b(2)*c(1))
       v = 2d0*atan2(ABS(v),1d0+DOT_PRODUCT(a,b)+DOT_PRODUCT(b,c)+DOT_PRODUCT(c,a))/3d0
       w(trico(:,t)) = w(trico(:,t)) + v
@@ -151,18 +171,19 @@
    pi = acos(-1d0)
    ALLOCATE(tab0(0:ntab+1),tab2(0:ntab+1),w(nsico),e(3,nsico),n(3,nsico),Sw(ns,nsico),Gw(ng,nsico))
 
-   !Tables of the filters
+   !Step 1: tables of the filters. The kernels depend only on m = cosine of the distance between two nodes, and are computed
+   !once for ntab+1 values of m, with the recurrence relations of the polynomials
    !$omp parallel do schedule(static) private(i,j,l,m,p0,p1,p2,a,b,c,d)
    DO i=0,ntab
       m = -1d0 + 2d0*i/ntab
-      !Legendre polynomials
+      !Scalars: d^l_00 = Legendre polynomials P_l(m)
       p0 = 1d0 ; p1 = m
       tab0(i) = 1d0
       DO l=1,lmax
          tab0(i) = tab0(i) + (2*l+1)*p1
          p2 = ((2*l+1)*m*p1 - l*p0)/(l+1) ; p0 = p1 ; p1 = p2
       END DO
-      !d^l_22 = ((1+m)/2)^2 P_(l-2)^(0,4)(m), with P Jacobi polynomials
+      !2 psi terms, from the degree 2: d^l_22 = ((1+m)/2)^2 P_(l-2)^(0,4)(m), with P Jacobi polynomials
       p0 = 1d0 ; p1 = 3d0*m - 2d0
       tab2(i) = 0d0
       IF(lmax >= 2) tab2(i) = 5d0
@@ -180,6 +201,7 @@
    tab0 = tab0/(4d0*pi) ; tab2 = tab2/(4d0*pi)
    tab0(ntab+1) = tab0(ntab) ; tab2(ntab+1) = tab2(ntab)
 
+   !Step 2: local frames, and fields multiplied by the area of the nodes
    CALL nodearea(w)
    DO i=1,nsico
       CALL localframe(xico(:,i),e(:,i),n(:,i))
@@ -187,17 +209,20 @@
       Gw(:,i) = G(:,i)*w(i)
    END DO
 
+   !Step 3: the filtered value at node i is the sum over all the nodes j
    !$omp parallel do schedule(static) private(i,j,k,m,t,k0,k2,f,S1,G1)
    DO i=1,nsico
       S1 = 0d0 ; G1 = 0d0
       DO j=1,nsico
          m = xico(1,i)*xico(1,j) + xico(2,i)*xico(2,j) + xico(3,i)*xico(3,j)
+         !Linear interpolation in the tables
          t = (MAX(-1d0,MIN(1d0,m)) + 1d0)*0.5d0*ntab
          k = INT(t) ; t = t - k
          k0 = tab0(k) + t*(tab0(k+1)-tab0(k))
          S1 = S1 + k0*Sw(:,j)
          IF(ng > 0) THEN
             k2 = tab2(k) + t*(tab2(k+1)-tab2(k))
+            !The value of node j is first carried to the local frame of node i
             f = k2*carry(xico(:,i),e(:,i),n(:,i),xico(:,j),e(:,j),n(:,j))
             G1 = G1 + f*Gw(:,j)
          END IF
@@ -229,6 +254,7 @@
    INTEGER :: error,r
 
    ok = .FALSE.
+   !ok = .FALSE. when the variable is missing, or has a different number of dimensions, or cannot be read
    CALL H5Lexists_f(file_id,TRIM(name),ok,error)
    IF(.NOT. ok) RETURN
    CALL H5Dopen_f(file_id,TRIM(name),dset,error)
@@ -269,6 +295,7 @@
    DOUBLE PRECISION :: v(50),z0,m
    DOUBLE PRECISION, ALLOCATABLE :: buf(:),tab(:,:)
 
+   !Step 1: variables to be loaded. 'none' in the input file = not present
    names = (/tomovs,tomoxi,tomoazi,tomophi/)
    DO i=1,4
       have(i) = TRIM(names(i)) /= 'none'
@@ -283,6 +310,7 @@
       RETURN
    END IF
    
+   !Step 2: format of the file, NetCDF-4 (HDF5) or text. The error messages of HDF5 are switched off for this test
    CALL H5open_f(error)
    CALL H5Eset_auto_f(0,error)
    CALL H5Fis_hdf5_f(TRIM(tomofile),ishdf,error)
@@ -290,6 +318,7 @@
 
    IF(ishdf) THEN
 
+      !Step 3a: NetCDF-4 file, with a regular grid in longitude, latitude and depth
       CALL H5Fopen_f(TRIM(tomofile),H5F_ACC_RDONLY_F,file_id,error)
       CALL readnc(file_id,'longitude',1,lont,ok1)
       IF(ok1) CALL readnc(file_id,'latitude',1,latt,ok1)
@@ -301,6 +330,7 @@
       END IF
       nlont = SIZE(lont) ; nlatt = SIZE(latt) ; ndept = SIZE(dept)
       nt = nlont*nlatt
+      !Check that the grid covers the whole Earth
       IF(nlont < 4 .OR. nlatt < 4) THEN
          WRITE(*,'(a)') ' WARNING : tomofile is not a global model'
          CALL H5Fclose_f(file_id,error)
@@ -316,6 +346,7 @@
       tomo = 0d0
       DO i=1,4
          IF(.NOT. have(i)) CYCLE
+         !If a variable cannot be read, write the names of those present in the file
          CALL readnc(file_id,TRIM(names(i)),3,buf,ok1)
          IF(ok1) ok1 = SIZE(buf) == nt*ndept
          IF(.NOT. ok1) THEN
@@ -336,7 +367,7 @@
 
    ELSE
 
-      !Text file: depth, longitude, latitude and other columns. The names are the numbers of the columns
+      !Step 3b: text file: depth, longitude, latitude and other columns. The names are the numbers of the columns
       col = 0
       DO i=1,4
          IF(.NOT. have(i)) CYCLE
@@ -346,6 +377,7 @@
             RETURN
          END IF
       END DO
+      !Count the lines with data. Comments (#) and empty lines are skipped
       n = 0
       OPEN(21,file=TRIM(tomofile),status='old')
       DO
@@ -354,6 +386,7 @@
          IF(INDEX(ADJUSTL(line),'#') /= 1 .AND. LEN_TRIM(line) > 0) n = n + 1
       END DO
       REWIND(21)
+      !Read depth, longitude, latitude and the 4 variables
       ALLOCATE(tab(7,n))
       tab = 0d0
       j = 0
@@ -373,7 +406,7 @@
          END DO
       END DO
       CLOSE(21)
-      !Same nodes at all depths
+      !nt = lines with the first depth. The same nodes must be present at all depths
       z0 = tab(1,1)
       nt = 1
       DO WHILE(nt < n)
@@ -391,6 +424,7 @@
          WRITE(*,'(a)') ' WARNING : tomofile must be ordered by depth, with the same nodes at all depths'
          RETURN
       END IF
+      !nlont = 0: the nodes are not on a regular grid (see locatetomo)
       nlont = 0
       ALLOCATE(tomo(nt,ndept,4),dept(ndept),xt(3,nt))
       DO k=1,ndept
@@ -412,7 +446,7 @@
       RETURN
    END IF
 
-   !Missing values (99999, NaN): average of the same depth (0 for the azimuthal anisotropy)
+   !Step 4: missing values (99999, NaN): average of the same depth (0 for the azimuthal anisotropy)
    n = 0
    DO i=1,4
       IF(.NOT. have(i)) CYCLE
@@ -445,10 +479,11 @@
 
    IF(nlont > 0) THEN
 
-      !Regular grid. Beyond the last latitudes: value of the last latitude
+      !Regular grid: the 4 nodes of the cell that contains x. Beyond the last latitudes: value of the last latitude
       r = acos(-1d0)/180d0
       lon = atan2(x(2),x(1))/r ; lat = asin(MAX(-1d0,MIN(1d0,x(3))))/r
       lon = lont(1) + MODULO(lon-lont(1),360d0)
+      !Cell along the longitude, i-i1, and position a inside it (0-1). The last cell closes the circle
       i = nlont
       DO WHILE(i > 1 .AND. lont(i) > lon)
          i = i - 1
@@ -459,12 +494,14 @@
       END IF
       a = 0d0
       IF(lont(i1)+d-lont(i) > 1d-6) a = (lon-lont(i))/(lont(i1)+d-lont(i))
+      !Cell along the latitude, j-j1, and position b. The latitudes can increase or decrease
       lat = MAX(MIN(latt(1),latt(nlatt)),MIN(MAX(latt(1),latt(nlatt)),lat))
       DO j=1,nlatt-2
          IF((lat-latt(j))*(lat-latt(j+1)) <= 0d0) EXIT
       END DO
       j1 = j + 1
       b = (lat-latt(j))/(latt(j1)-latt(j))
+      !Nodes, weights and unit vectors of the nodes
       nod = (/i+(j-1)*nlont, i1+(j-1)*nlont, i+(j1-1)*nlont, i1+(j1-1)*nlont/)
       w = (/(1d0-a)*(1d0-b), a*(1d0-b), (1d0-a)*b, a*b/)
       lo = (/lont(i),lont(i1),lont(i),lont(i1)/)*r
@@ -488,6 +525,7 @@
             dmax(3) = d ; nod(3) = i
          END IF
       END DO
+      !Weights = barycentric coordinates in the spherical triangle of the 3 nodes. Outside of it the negative ones are set to 0
       xn = xt(:,nod)
       w(1) = triple(x,xn(:,2),xn(:,3))
       w(2) = triple(xn(:,1),x,xn(:,3))
@@ -502,6 +540,7 @@
 
    CONTAINS
 
+      !Triple product a.(b x c)
       PURE FUNCTION triple(a,b,c) RESULT(v)
       DOUBLE PRECISION, INTENT(IN) :: a(3),b(3),c(3)
       DOUBLE PRECISION :: v
@@ -540,6 +579,7 @@
    WRITE(*,'(a)') ' Filter the model by spherical harmonic degree, as in tomography models'
    WRITE(*,*)
 
+   !Step 1: load the tomography model. nz = number of models: 1 = only this one, 2 = also the tomography
    n = nsico
    pi4 = 4d0*acos(-1d0)
    have = .FALSE.
@@ -554,6 +594,7 @@
       END IF
    END IF
 
+   !Step 2: depths and maximum degree
    !Radius of the surface. Non-dimensional models: scaled to 6371 km
    rsurf = 6371d3
    IF(n2last < 1d5) rsurf = i2last
@@ -583,13 +624,15 @@
    END IF
 
    !Scalars: 2 for each depth and model. 2 psi terms: 1 for each depth and model
+   !Order in S and G: depths of this model, then depths of the tomography model. S(2k-1) = dVs, S(2k) = radial anisotropy
+   !w = area of the nodes, with sum = 1: SUM(w*field) is the average on the sphere
    ns = 2*nd*nz ; ng = nd*nz
    ALLOCATE(w(n),lay(nx21,nd),S(ns,n),G(ng,n),Gt(4),xim(nd,2),dav(nx21))
    CALL nodearea(w)
    w = w/SUM(w)
    S = 0d0 ; G = 0d0
 
-   !Average of the model along the radius: weights decreasing linearly to 0 at the next depths
+   !Step 3: average of the model along the radius: weights decreasing linearly to 0 at the next depths
    DO k=1,nd
       dz1 = 0d0 ; dz2 = 0d0
       IF(k > 1)  dz1 = dep(k) - dep(k-1)
@@ -607,8 +650,8 @@
       lay(:,k) = lay(:,k)/SUM(lay(:,k))
    END DO
 
-   !Model: S-wave velocity (m/s), N/L, G/L. Longitude -> 1, latitude -> 2, radius -> 3
-   !Average S-wave velocity at each depth
+   !Step 4: model: S-wave velocity (m/s), N/L, G/L. Longitude -> 1, latitude -> 2, radius -> 3
+   !dav = average S-wave velocity at each depth
    dav = 0d0
    DO j=1,nx21
       DO i=1,n
@@ -621,6 +664,8 @@
       DO j=1,nx21
          IF(ALL(lay(j,:) == 0d0)) CYCLE
          gi = i + (j-1)*n
+         !Moduli of the radially anisotropic medium with vertical symmetry axis (average over all the azimuths):
+         !L = density*Vsv**2 ; N = density*Vsh**2
          Lp = 0.5d0*(Savn(v44,gi)+Savn(v55,gi))
          Np = 0.125d0*(Savn(v11,gi)+Savn(v22,gi)) - 0.25d0*Savn(v12,gi) + 0.5d0*Savn(v66,gi)
          a  = 100d0*(vsnode(gi)/dav(j) - 1d0)
@@ -629,20 +674,23 @@
             S(2*k-1,i) = S(2*k-1,i) + wz*a
             S(2*k,i)   = S(2*k,i)   + wz*100d0*(Np/Lp - 1d0)
             !Percentage of Vsv, peak to peak. Phase = 2 * angle from East
+            !(real part Gc = (C55-C44)/2, imaginary part Gs = C45)
             G(k,i) = G(k,i) + wz*100d0/Lp*CMPLX(0.5d0*(Savn(v55,gi)-Savn(v44,gi)),Savn(v45,gi),8)
          END DO
       END DO
    END DO
    !$omp end parallel do
 
-   !Tomography model: linear interpolation
+   !Step 5: tomography model on the nodes of the icosahedral grid: linear interpolation
    IF(nz == 2) THEN
-      !Amplitude and direction (degrees from North) to phase
+      !Azimuthal anisotropy: from amplitude and direction (degrees from North toward East) to a complex number
       !$omp parallel do schedule(static) private(i,j,k,k1,k2,m,iv,a,b,nod,w4,xn,ei,ni,ej,nj,f)
       DO i=1,n
+         !Nodes of the tomography model around this node, and their weights
          CALL locatetomo(xico(:,i),nod,w4,xn)
          CALL localframe(xico(:,i),ei,ni)
          DO k=1,nd
+            !Depths k1 and k2 of the tomography model above and below, and position b between them
             k1 = 1
             DO WHILE(k1 < ndept-1 .AND. dept(k1+1) < dep(k))
                k1 = k1 + 1
@@ -650,6 +698,7 @@
             k2 = MIN(k1+1,ndept)
             b = 0d0
             IF(dept(k2) > dept(k1)) b = (dep(k)-dept(k1))/(dept(k2)-dept(k1))
+            !Sum over the 4 nodes: S-wave velocity and radial anisotropy, then azimuthal anisotropy carried to this node
             DO m=1,4
                IF(w4(m) == 0d0) CYCLE
                DO iv=1,2
@@ -667,7 +716,8 @@
          END DO
       END DO
       !$omp end parallel do
-      !Velocities to anomalies (%), radial anisotropy to 100*(Vsh^2/Vsv^2 - 1)
+      !Velocities to anomalies (%), radial anisotropy to 100*(Vsh^2/Vsv^2 - 1). The type of the variable is understood from its
+      !minimum: > 2 = velocity (km/s), 0.3-2 = ratio Vsh^2/Vsv^2, otherwise already in %
       DO k=nd+1,2*nd
          IF(have(2)) THEN
             a = MINVAL(S(2*k,:))
@@ -696,9 +746,10 @@
       DEALLOCATE(dept)
    END IF
 
+   !Step 6: filter all the fields together
    CALL degreefilter(l,ns,ng,S,G)
 
-   !Anomalies with respect to the average of each depth
+   !Anomalies with respect to the average of each depth. xim = average radial anisotropy
    DO m=1,nz
       DO k=1,nd
          i = 2*((m-1)*nd+k)
@@ -707,7 +758,7 @@
       END DO
    END DO
 
-   !Statistics
+   !Step 7: statistics, in the text file (j = 1) and on the screen (j = 2)
    fname = TRIM(output_dir)//'tomo'//dt_str5//'.txt'
    OPEN(21,file=fname,status='replace')
    DO j=1,2
@@ -732,6 +783,7 @@
       IF(nz == 2) THEN
          m = nd + k
          IF(have(1)) THEN
+            !Correlation = average of the product / product of the rms
             WRITE(str(1),'(f9.2)') SUM(w*S(2*k-1,:)*S(2*m-1,:))/(rms(S(2*k-1,:))*rms(S(2*m-1,:)))
             WRITE(str(9),'(f9.2)') rms(S(2*m-1,:))
          END IF
@@ -740,6 +792,7 @@
             WRITE(str(10),'(f9.2)') rms(S(2*m,:)-xim(k,2))
          END IF
          IF(have(3)) THEN
+            !Azimuthal anisotropy: the real part of the product is the product of the amplitudes * cos(2*angle between them)
             a = SUM(w*DBLE(G(k,:)*CONJG(G(m,:))))/SQRT(SUM(w*ABS(G(k,:))**2)*SUM(w*ABS(G(m,:))**2))
             WRITE(str(3),'(f9.2)') a
             WRITE(str(4),'(f9.1)') SUM(w*ABS(G(m,:))*angle(G(k,:),G(m,:)))/SUM(w*ABS(G(m,:)))
@@ -760,7 +813,7 @@
    CLOSE(21)
    WRITE(*,*)
 
-   !Spheres at all depths: use the filter Threshold with Depth in Paraview to plot one of them
+   !Step 8: save the filtered fields on spheres at all depths: use the filter Threshold with Depth in Paraview to plot one of them
    ALLOCATE(con(3,ntico*nd),xyz(3,n*nd),vec(3,n*nd))
    DO k=1,nd
       con(:,(k-1)*ntico+1:k*ntico) = trico + (k-1)*n - 1
@@ -768,6 +821,7 @@
    END DO
    fname = TRIM(output_dir)//'tomo'//dt_str5//'.h5'
    CALL H5open_f(error)
+   !Grid in the HDF5 file, and description of the file for Paraview (.xmf)
    CALL H5Fcreate_f(fname,H5F_ACC_TRUNC_F,file_id,error)
    dum = (/3,ntico*nd/)
    CALL save_connectivity(file_id,dum,con,'connectivity')
@@ -787,6 +841,7 @@
    WRITE(19,'(a)') '      </Geometry>'
 
    DO k=1,nd
+      !(k-1)*n+1:k*n = nodes of the depth k
       vec(1,(k-1)*n+1:k*n) = dep(k)
    END DO
    CALL savefield('Depth',1)
@@ -807,6 +862,7 @@
          DO k=1,nd
             DO i=1,n
                CALL localframe(xico(:,i),ei,ni)
+               !From the complex number to a vector: length = amplitude, angle from East = phase/2
                f = G((m-1)*nd+k,i)
                a = 0.5d0*atan2(AIMAG(f),DBLE(f))
                vec(:,(k-1)*n+i) = ABS(f)*(cos(a)*ei + sin(a)*ni)
@@ -843,12 +899,14 @@
       v = SQRT(v*1d9/Rhon(gi))
       END FUNCTION vsnode
 
+      !Root mean square on the sphere
       PURE FUNCTION rms(v) RESULT(r)
       DOUBLE PRECISION, INTENT(IN) :: v(:)
       DOUBLE PRECISION :: r
       r = SQRT(SUM(w*v**2))
       END FUNCTION rms
 
+      !Angle between two fast directions (0-90 degrees) = half of the difference of phase
       ELEMENTAL FUNCTION angle(g1,g2) RESULT(r)
       COMPLEX(8), INTENT(IN) :: g1,g2
       DOUBLE PRECISION :: r
@@ -857,6 +915,7 @@
       r = 0.5d0*ABS(atan2(AIMAG(h),DBLE(h)))*180d0/acos(-1d0)
       END FUNCTION angle
 
+      !Save vec in the HDF5 file and describe it in the .xmf file. nc = number of components
       SUBROUTINE savefield(name,nc)
       CHARACTER(LEN=*), INTENT(IN) :: name
       INTEGER, INTENT(IN) :: nc

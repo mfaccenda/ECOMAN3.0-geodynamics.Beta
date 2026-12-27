@@ -87,8 +87,9 @@
    nico = n ; nsico = 10*n*n + 2 ; ntico = 20*n*n
    ALLOCATE(xico(3,nsico),trico(3,ntico),nodico(0:n,0:n,20))
 
-   !Vertices: circular permutations of (0,+-1,+-golden ratio)
+   !Step 1: the 12 vertices, nodes 1-12 of the grid: circular permutations of (0,+-1,+-golden ratio)
    g = (1d0 + sqrt(5d0))/2d0
+   !g = golden ratio
    k = 0
    DO l = 0,2 ; DO i = -1,1,2 ; DO j = -1,1,2
       k = k + 1
@@ -98,7 +99,9 @@
    END DO ; END DO ; END DO
    xico(:,1:12) = vico
 
-   !Edges and faces: vertices next to each other
+   !Step 2: the 30 edges and the 20 faces, from the vertices next to each other (the cosine of their angle is cosico).
+   !Each edge has n-1 nodes inside. They come after the vertices in the list of the nodes: edge(a,b) = index before the first
+   !one, going from vertex a to vertex b, with a < b
    ne = 0 ; edge = 0 ; f = 0
    DO a = 1,11 ; DO b = a+1,12
       IF(ABS(DOT_PRODUCT(vico(:,a),vico(:,b)) - cosico) > 1d-6) CYCLE
@@ -114,6 +117,7 @@
       END DO
    END DO ; END DO
 
+   !Step 3: nodes and triangles of each face. k = last node with an index, l = last triangle
    k = 12 + 30*(n-1)
    l = 0
    DO f = 1,20
@@ -121,16 +125,18 @@
       v1 = vico(:,fver(1,f)) ; v2 = vico(:,fver(2,f)) ; v3 = vico(:,fver(3,f))
       fcen(:,f) = (v1+v2+v3)/sqrt(SUM((v1+v2+v3)**2))
 
-      !Inverse of the matrix with v1,v2,v3 as columns
+      !Step 3a: inverse of the matrix with v1,v2,v3 as columns. It is used by locateico, to know where a point is in the face
       det = DOT_PRODUCT(cross(v1,v2),v3)
       finv(1,:,f) = cross(v2,v3)/det
       finv(2,:,f) = cross(v3,v1)/det
       finv(3,:,f) = cross(v1,v2)/det
 
+      !Step 3b: index of the nodes. The node (i,j) is at i intervals from v1 toward v2 and at j intervals from v1 toward v3.
       !Nodes shared with the other faces have the same index
       nodico(:,:,f) = 0
       DO j = 0,n ; DO i = 0,n-j
          a = 0
+         !On a vertex, or on the edge a-b at c intervals from a
          IF(i == 0 .AND. j == 0) THEN
             nodico(i,j,f) = fver(1,f) ; CYCLE
          ELSE IF(i == n) THEN
@@ -144,6 +150,7 @@
          ELSE IF(i+j == n) THEN
             a = fver(2,f) ; b = fver(3,f) ; c = j
          END IF
+         !The nodes of an edge are counted from the vertex with the lower index. Inside the face: new node
          IF(a > 0) THEN
             IF(a < b) nodico(i,j,f) = edge(a,b) + c
             IF(a > b) nodico(i,j,f) = edge(b,a) + n - c
@@ -151,13 +158,16 @@
             k = k + 1
             nodico(i,j,f) = k
          END IF
-         !Tangent of the angle instead of the distance: uniform nodes on the sphere
+         !Step 3c: position. t = distances from the 3 sides, between 0 and 1. The tangent of the angle is used instead of the
+         !distance, to have more uniform nodes on the sphere
          t = (/n-i-j,i,j/)/DBLE(n)
          t = 0.5d0 + 0.5d0*tan((t-0.5d0)*angico)/tan(0.5d0*angico)
+         !Point on the plane of the face, and then projected on the sphere
          t = t(1)*v1 + t(2)*v2 + t(3)*v3
          xico(:,nodico(i,j,f)) = t/sqrt(SUM(t**2))
       END DO ; END DO
 
+      !Step 3d: triangles. Each cell (i,j) has two, except the cells along the side opposite to v1, which have one
       DO j = 0,n-1 ; DO i = 0,n-1-j
          l = l + 1
          trico(:,l) = (/nodico(i,j,f),nodico(i+1,j,f),nodico(i,j+1,f)/)
@@ -184,13 +194,14 @@
    INTEGER :: f,i,j,it
    DOUBLE PRECISION :: t(3),u(3),q(3),s,ds,fa,fb,tg
 
-   !The face with the nearest center contains x
+   !Step 1: the face with the nearest center contains x
    f = MAXLOC(MATMUL(x,fcen),1)
 
+   !Step 2: coordinates of x in the plane of the face
    t = MAX(0d0,MATMUL(finv(:,:,f),x))
    t = t/SUM(t)
 
-   !Face coordinates u from the inverse of the relation used in buildico.
+   !Step 3: face coordinates u from the inverse of the relation used in buildico.
    !t is known except for a factor s, such that SUM(u) = 1 (Newton method)
    tg = tan(0.5d0*angico)
    s = 1d0
@@ -202,12 +213,14 @@
       IF(ABS(ds) < 1d-14) EXIT
    END DO
 
+   !Step 4: cell (i,j) and position fa,fb inside it
    fa = MAX(0d0,MIN(1d0,u(2)))*nico
    fb = MAX(0d0,MIN(1d0,u(3)))*nico
    i = MIN(INT(fa),nico-1)
    j = MIN(INT(fb),nico-1-i)
    fa = MIN(1d0,fa-i) ; fb = MIN(1d0,fb-j)
 
+   !Step 5: triangle of the cell and weights of its nodes (barycentric coordinates)
    IF(fa+fb <= 1d0 .OR. i+j == nico-1) THEN
       nod = (/nodico(i,j,f),nodico(i+1,j,f),nodico(i,j+1,f)/)
       w = (/MAX(0d0,1d0-fa-fb),fa,fb/)
@@ -220,7 +233,8 @@
    END SUBROUTINE locateico
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
+!!! Vector product                                                         !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
    PURE FUNCTION cross(a,b) RESULT(c)
 
    DOUBLE PRECISION, INTENT(IN) :: a(3),b(3)

@@ -12,6 +12,33 @@
 !!!                                                                        !!!
 !!! The module does not depend on comvar: parameters are set by fab_setup. !!!
 !!!                                                                        !!!
+!!! Equations solved for each crystal (s = slip system with slip direction !!!
+!!! l, normal to the slip plane n and strength tau; e = strain rate)       !!!
+!!!  1) resolved strain rate          I(s)   = l.e.n                       !!!
+!!!  2) slip rate relative to the     g(s)   = |I(s)/tau(s)|^nexp, divided !!!
+!!!     softest system                         by its maximum, sign of I(s)!!!
+!!!  3) slip rate on the softest      gam0   = value for which the slip    !!!
+!!!     system                                 reproduces e as well as     !!!
+!!!                                            possible (least squares)    !!!
+!!!  4) rotation rate of the crystal  half the vorticity of the flow minus !!!
+!!!                                   the rotation due to the slip         !!!
+!!!  5) dislocation density           rho(s) = tau(s)^(1.5-nexp) *         !!!
+!!!                                            |g(s)*gam0|^(1.5/nexp)      !!!
+!!!  6) strain energy                 E      = SUM( rho*EXP(-lam*rho^2) )  !!!
+!!!     (lam: nucleation, reduces the energy of the most deformed crystals)!!!
+!!!  7) growth of the volume f        df/dt  = X*Mob*f*(<E> - E), where <E>!!!
+!!!     (grain boundary migration)    is the mean energy, X the fraction   !!!
+!!!                                   of the phase and Mob the mobility    !!!
+!!! Crystals with f < chi/(number of crystals) deform by grain boundary    !!!
+!!! sliding: their rotation rate and energy are 0.                         !!!
+!!! All the rates are divided by the reference strain rate epsnot, so that !!!
+!!! the independent variable is the strain and not the time                !!!
+!!!                                                                        !!!
+!!! Order of the calls                                                     !!!
+!!!  - fab_setup (once): constants of the slip systems                     !!!
+!!!  - fab_step (each strain increment): new orientations and volumes. It  !!!
+!!!    calls 4 times fab_rates, which selects rates_ol, rates_en, rates_gen!!!
+!!!                                                                        !!!
 !!! Conventions                                                            !!!
 !!!  acs(p,:) = p-th crystal axis in the external frame (as in D-Rex)      !!!
 !!!  quaternion (q1;q2,q3,q4) rotates the external onto the crystal axes   !!!
@@ -65,10 +92,14 @@
    DOUBLE PRECISION, PARAMETER :: tauoff = 1d20 ! systems with larger tau do not contribute
    INTEGER :: ip,j,k,ns
 
+   !Step 1: axes of a crystal in its own reference frame, where the slip systems never change
    ax = 0d0 ; ax(1,1) = 1d0 ; ax(2,2) = 1d0 ; ax(3,3) = 1d0
 
    DO ip = 1, 6
 
+      !Step 2: slip direction (sd) and normal to the slip plane (nr) of each slip system. Normals and directions that are
+      !not parallel to an axis are found by rotating the axes (function rotax). Ringwoodite (ip = 3) has no fabric.
+      !Enstatite (ip = 6) uses the parameters of the upper mantle (k = 1)
       ss(ip) = slipset()
       IF(ip == 3) CYCLE
       k = ip ; IF(ip == 6) k = 1
@@ -136,6 +167,7 @@
 
       END SELECT
 
+      !Step 3: parameters of the phase in the precision wk. nmode selects a faster formula for the most common exponents
       ss(ip)%ns = 0
       IF(ABS(xn-3.5d0) < 1d-12) ss(ip)%nmode = 1
       IF(ABS(xn-3.0d0) < 1d-12) ss(ip)%nmode = 2
@@ -145,6 +177,8 @@
       ss(ip)%fgbs = REAL(chi(k)/DBLE(ncry),wk)
       ss(ip)%gbm  = REAL(Xol(k)*Mob(k),wk)
 
+      !Step 4: tensors of the active slip systems. S is the symmetric part of the slip (strain), W the antisymmetric part
+      !(rotation). Only the 6 independent components of S are saved
       DO j = 1, ns
          IF(tau(k,j) >= tauoff) CYCLE
          ss(ip)%ns = ss(ip)%ns + 1
@@ -159,6 +193,7 @@
          end associate
       END DO
 
+      !Step 5: constants with the strength tau, so that no power of tau is computed for each crystal
       IF(ip < 6) THEN
          k = 0
          DO j = 1, ns
@@ -168,6 +203,7 @@
          END DO
          IF(ip == 1) ss(1)%stdol = ss(1)%nmode == 1 .AND. k == 3 .AND. tau(1,4) >= tauoff
       ELSE
+         !Enstatite: its fraction is 1 - fraction of olivine
          ss(6)%gbm  = REAL((1d0-Xol(1))*Mob(1),wk)
          ss(6)%gfac = REAL((1d0/tau(1,5))**xn,wk)
          ss(6)%ctau(1) = REAL(tau(1,5)**(1.5d0-xn),wk)
@@ -231,6 +267,7 @@
    REAL(wk) :: x1,x2,x3,w1,w2,w3,act,rr
    INTEGER :: i
 
+   !Local copies of the constants, so that the loop below is vectorised
    e1 = e(1) ; e2 = e(2) ; e3 = e(3) ; e4 = e(4) ; e5 = e(5) ; e6 = e(6)
    o1 = om(1) ; o2 = om(2) ; o3 = om(3)
    t1 = ss(1)%itau(1) ; t2 = ss(1)%itau(2) ; t3 = ss(1)%itau(3)
@@ -242,39 +279,42 @@
 !$omp&   s12,s13,s23,r1,r2,r3,g1,g2,g3,qm,h1,h2,h3,gam0,gp,x1,x2,x3,w1,w2,w3,act,rr)
    DO i = 1, n
 
-      !Crystal axes in the external frame
+      !Step 1: crystal axes in the external frame, from the quaternion. a(p,:) is the p-th axis
       a11 = 1-2*(q3(i)*q3(i)+q4(i)*q4(i)) ; a12 = 2*(q2(i)*q3(i)+q1(i)*q4(i)) ; a13 = 2*(q2(i)*q4(i)-q1(i)*q3(i))
       a21 = 2*(q2(i)*q3(i)-q1(i)*q4(i)) ; a22 = 1-2*(q2(i)*q2(i)+q4(i)*q4(i)) ; a23 = 2*(q3(i)*q4(i)+q1(i)*q2(i))
       a31 = 2*(q2(i)*q4(i)+q1(i)*q3(i)) ; a32 = 2*(q3(i)*q4(i)-q1(i)*q2(i)) ; a33 = 1-2*(q2(i)*q2(i)+q3(i)*q3(i))
 
-      !Strain rate resolved on the slip systems (crystal frame components 12, 13, 23)
+      !Step 2: strain rate resolved on the slip systems. In the crystal frame they are the components 12 of the strain rate
+      !for [100](010), 13 for [100](001) and 23 for [001](010): u = e.a2, v = e.a3, and then the product with a1 or a3
       u1 = e1*a21+e6*a22+e5*a23 ; u2 = e6*a21+e2*a22+e4*a23 ; u3 = e5*a21+e4*a22+e3*a23
       v1 = e1*a31+e6*a32+e5*a33 ; v2 = e6*a31+e2*a32+e4*a33 ; v3 = e5*a31+e4*a32+e3*a33
       s12 = a11*u1+a12*u2+a13*u3
       s13 = a11*v1+a12*v2+a13*v3
       s23 = a31*u1+a32*u2+a33*u3
 
-      !Slip rates relative to the softest system: h = (r/rmax)^1.5 ; g = (r/rmax)^3.5
+      !Step 3: slip rates relative to the softest system, the one with the largest r = |resolved strain rate|/tau:
+      !h = (r/rmax)^1.5 ; g = (r/rmax)^3.5 = r^2*h, with only one square root and no powers
       r1 = ABS(s12)*t1 ; r2 = ABS(s13)*t2 ; r3 = ABS(s23)*t3
       qm = 1/MAX(MAX(r1,r2),MAX(r3,tinyw))
       r1 = r1*qm ; r2 = r2*qm ; r3 = r3*qm
       h1 = r1*SQRT(r1) ; h2 = r2*SQRT(r2) ; h3 = r3*SQRT(r3)
       g1 = SIGN(r1*r1*h1,s12) ; g2 = SIGN(r2*r2*h2,s13) ; g3 = SIGN(r3*r3*h3,s23)
 
-      !Slip rate on the softest slip system
+      !Step 4: slip rate on the softest slip system (least squares)
       gam0 = (g1*s12+g2*s13+g3*s23)/MAX(g1*g1+g2*g2+g3*g3,tinyw)
 
-      !Dislocation density and strain energy
+      !Step 5: dislocation density of each slip system (x1,x2,x3) and strain energy of the crystal (rr)
       gp = MAX(ABS(gam0),tinyw)**pr
       x1 = c1*h1*gp ; x2 = c2*h2*gp ; x3 = c3*h3*gp
       rr = x1*EXP(-lam*x1*x1) + x2*EXP(-lam*x2*x2) + x3*EXP(-lam*x3*x3)
 
-      !Grain boundary sliding for small grains: no rotation, no energy
+      !Step 6: grain boundary sliding for small grains: act = 0, no rotation and no energy. em is the mean energy
       act = MERGE(1._wk,0._wk,f(i) >= fgbs)
       rt(i) = act*rr
       em = em + f(i)*rt(i)
 
-      !Rotation: 1/2 om*q (external frame) - 1/2 gam0 q*w (crystal frame)
+      !Step 7: rotation rate as derivative of the quaternion: 1/2 om*q (rotation of the flow, in the external frame)
+      !- 1/2 gam0 q*w (rotation due to the slip, in the crystal frame)
       act = 0.5_wk*act
       w1 = gam0*g3 ; w2 = gam0*g2 ; w3 = -gam0*g1
       d1(i) = act*( -(o1-w1)*q2(i) - (o2-w2)*q3(i) - (o3-w3)*q4(i) )
@@ -310,19 +350,21 @@
 !$omp simd reduction(+:em) private(a11,a12,a13,a31,a32,a33,gam0,x,w2,act)
    DO i = 1, n
 
+      !Step 1: axes [100] and [001] in the external frame
       a11 = 1-2*(q3(i)*q3(i)+q4(i)*q4(i)) ; a12 = 2*(q2(i)*q3(i)+q1(i)*q4(i)) ; a13 = 2*(q2(i)*q4(i)-q1(i)*q3(i))
       a31 = 2*(q2(i)*q4(i)+q1(i)*q3(i)) ; a32 = 2*(q3(i)*q4(i)-q1(i)*q2(i)) ; a33 = 1-2*(q2(i)*q2(i)+q3(i)*q3(i))
 
-      !Slip rate, weighted relative to olivine
+      !Step 2: slip rate = component 13 of the strain rate in the crystal frame, weighted relative to olivine
       gam0 = gfac*( a31*(e1*a11+e6*a12+e5*a13) + a32*(e6*a11+e2*a12+e4*a13) + a33*(e5*a11+e4*a12+e3*a13) )
 
-      !Dislocation density and strain energy
+      !Step 3: dislocation density, strain energy and grain boundary sliding
       x = c5*MAX(ABS(gam0),tinyw)**pr
 
       act = MERGE(1._wk,0._wk,f(i) >= fgbs)
       rt(i) = act*x*EXP(-lam*x*x)
       em = em + f(i)*rt(i)
 
+      !Step 4: derivative of the quaternion, as for olivine. The slip rotates the crystal only about its [010] axis
       act = 0.5_wk*act
       w2 = -gam0
       d1(i) = act*( -o1*q2(i) - (o2-w2)*q3(i) - o3*q4(i) )
@@ -336,6 +378,9 @@
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! Any set of slip systems (wadsleyite, bridgmanite, post-perovskite)     !!!
+!!! Same steps as in rates_ol, but the sums over the slip systems are in   !!!
+!!! the outer loops and those over the crystals in the inner ones. The     !!!
+!!! crystals are divided in blocks of nblk, whose data remain in the cache !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    SUBROUTINE rates_gen(ip,n,e,om,q,f,dq,rt,em)
@@ -358,7 +403,8 @@
 
       nb = MIN(nblk,n-i0)
 
-      !Strain rate tensor in the crystal frame
+      !Steps 1 and 2: strain rate tensor in the crystal frame, c1..c6 = 11,22,33,23,13,12 (c1 comes from the trace), and
+      !sums set to 0
 !$omp simd private(k,a11,a12,a13,a21,a22,a23,a31,a32,a33,u1,u2,u3,v1,v2,v3)
       DO i = 1, nb
          k = i0 + i
@@ -377,7 +423,7 @@
          w1(i) = 0 ; w2(i) = 0 ; w3(i) = 0 ; rr(i) = 0
       END DO
 
-      !Resolved strain rate/tau on each slip system
+      !Resolved strain rate/tau on each slip system (r), and its maximum (qm)
       DO s = 1, ns
          x = ss(ip)%itau(s)
          s1 = 0.5_wk*ss(ip)%S(1,s)*x ; s2 = 0.5_wk*ss(ip)%S(2,s)*x ; s3 = 0.5_wk*ss(ip)%S(3,s)*x
@@ -394,7 +440,7 @@
          qm(i) = 1/MAX(qm(i),tinyw)
       END DO
 
-      !Slip rates relative to the softest system and slip tensor
+      !Step 3: slip rates relative to the softest system (g). Their sum gives the strain (b1..b6) and rotation (w1..w3) by slip
       DO s = 1, ns
          s1 = ss(ip)%S(1,s) ; s2 = ss(ip)%S(2,s) ; s3 = ss(ip)%S(3,s)
          s4 = ss(ip)%S(4,s) ; s5 = ss(ip)%S(5,s) ; s6 = ss(ip)%S(6,s)
@@ -405,6 +451,7 @@
             h(i,s) = x*SQRT(x)
             g(i) = x*x*x
          END DO
+         !The loop above gives g for the exponent 3. Here for 3.5 (nmode = 1) and for any other value (nmode = 0)
          IF(nmode == 1) THEN
 !$omp simd private(x)
             DO i = 1, nb
@@ -425,7 +472,7 @@
          END DO
       END DO
 
-      !Slip rate on the softest slip system
+      !Step 4: slip rate on the softest slip system (least squares)
 !$omp simd private(gam0)
       DO i = 1, nb
          gam0 = ( 2*(b4(i)*c4(i)+b5(i)*c5(i)+b6(i)*c6(i)) + b1(i)*c1(i)+b2(i)*c2(i)+b3(i)*c3(i) ) / &
@@ -434,7 +481,7 @@
          gp(i) = MAX(ABS(gam0),tinyw)**pr
       END DO
 
-      !Dislocation density and strain energy
+      !Step 5: dislocation density and strain energy
       DO s = 1, ns
          ct = ss(ip)%ctau(s)
 !$omp simd private(x)
@@ -444,6 +491,7 @@
          END DO
       END DO
 
+      !Steps 6 and 7: grain boundary sliding, mean energy and derivative of the quaternion
 !$omp simd reduction(+:em) private(k,act)
       DO i = 1, nb
          k = i0 + i
@@ -463,6 +511,10 @@
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! One 4th-order Runge-Kutta step of strain increment h                   !!!
+!!!    q,f    orientations and volume fractions, updated at the end        !!!
+!!!    qi,fi  intermediate values, where the rates of the next stage are   !!!
+!!!           computed                                                     !!!
+!!!    qa,fa  sum of the 4 stages with weights 1/6, 2/6, 2/6, 1/6          !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    SUBROUTINE fab_step(ip,n,e,om,h,q,f)
@@ -479,12 +531,15 @@
 
    DO is = 1, 4
 
+      !Step 1: rates at the start (is = 1), twice at the middle (is = 2, 3) and at the end (is = 4) of the increment
       IF(is == 1) THEN
          CALL fab_rates(ip,n,e,om,q,f,dq,rt,em)
       ELSE
          CALL fab_rates(ip,n,e,om,qi,fi,dq,rt,em)
       END IF
 
+      !Step 2: kf is the rate of change of the volume of a crystal (grain boundary migration). Add this stage to the
+      !weighted sum, and move from the start to the point where the next stage is computed
       w = h*ws(is)/6
       IF(is == 1) THEN
 
@@ -531,6 +586,7 @@
 
       END IF
 
+      !Step 3: the sum of the volume fractions must remain 1
       IF(is < 4) THEN
          sf = 1/sf
 !$omp simd
@@ -541,7 +597,7 @@
 
    END DO
 
-   !Final volume fractions, normalised, and unit quaternions
+   !Step 4: final volume fractions, normalised, and quaternions of the last stage, divided by their length
    sf = 1/sf
 !$omp simd private(c)
    DO i = 1, n
@@ -558,6 +614,8 @@
 !!! Conversions between direction cosines and quaternions                  !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
+   !!! From direction cosines to quaternions
+
    SUBROUTINE acs2quat(n,acs,q)
 
    INTEGER, INTENT(IN) :: n
@@ -568,6 +626,7 @@
 
    DO i = 1, n
       a = acs(i,:,:)
+      !t(k) is 4 times the square of component k. The largest one is used to find the others, to avoid divisions by ~0
       t(1) = 1 + a(1,1) + a(2,2) + a(3,3)
       t(2) = 1 + a(1,1) - a(2,2) - a(3,3)
       t(3) = 1 - a(1,1) + a(2,2) - a(3,3)
@@ -579,12 +638,14 @@
       CASE (3) ; p = (/ a(3,1)-a(1,3), a(1,2)+a(2,1), t(3), a(2,3)+a(3,2) /)
       CASE (4) ; p = (/ a(1,2)-a(2,1), a(1,3)+a(3,1), a(2,3)+a(3,2), t(4) /)
       END SELECT
+      !The sign of a quaternion is free (q and -q are the same orientation). Rounding errors are removed from its length
       p = p*s ; p = p/SQRT(SUM(p*p))
       q(i,:) = REAL(p,wk)
    END DO
 
    END SUBROUTINE acs2quat
 
+   !!! From quaternions to direction cosines
    SUBROUTINE quat2acs(n,q,acs)
 
    INTEGER, INTENT(IN) :: n
@@ -615,12 +676,14 @@
    DOUBLE PRECISION :: r1(1,3,3)
    REAL(wk) :: p(1,4)
 
+   !The rotation matrix becomes a quaternion, which is then multiplied by those of the crystals
    r1(1,:,:) = rot
    CALL acs2quat(1,r1,p)
    CALL fab_qrotate(n,p,q)
 
    END SUBROUTINE fab_rotate
 
+   !!! Same rotation, given by the quaternion p: product p*q for each crystal, divided by its length
    SUBROUTINE fab_qrotate(n,p,q)
 
    INTEGER, INTENT(IN) :: n
@@ -671,6 +734,10 @@
 !!!    with the index of the dropped one. Rounding error < 7e-7 (8e-5 deg) !!!
 !!!  - volume fraction: 4 bytes (single precision)                         !!!
 !!! Full storage (wk = double precision), 40 bytes per crystal             !!!
+!!!                                                                        !!!
+!!! Use: fab_get(ip,m,q,f) reads a fabric, fab_step (module fabric) changes!!!
+!!! it, fab_put(ip,m,q,f) saves it. The rest of the code never uses the    !!!
+!!! array fab directly                                                     !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    MODULE fabstore
@@ -682,6 +749,7 @@
 
    LOGICAL, PARAMETER :: compact = wk == sp
 
+   !!! Fabric of one phase of one aggregate: words of 8 bytes, whose content depends on the storage
    TYPE fabphase
       INTEGER(i8), ALLOCATABLE :: b(:)
    END TYPE fabphase
@@ -698,11 +766,13 @@
    LOGICAL, SAVE :: accumulate = .FALSE.
    DOUBLE PRECISION, ALLOCATABLE, SAVE :: acL(:,:,:),acstr(:),acrot(:,:)  ! displacement gradient, strain, rotation
 
+   !!! Compact storage: a component x of a quaternion becomes the integer NINT(x*pscal) + ioff, from 0 to 2^20-1
    INTEGER, PARAMETER :: ioff = 2**19
    REAL(wk), PARAMETER :: pscal = 741453.8_wk  ! (2^19-1)*sqrt(2)
 
    CONTAINS
 
+   !!! Initial orientations (direction cosines acs0), the same for all the aggregates, and memory for nmark aggregates
    SUBROUTINE fab_init(nmark,n,acs0,acc)
 
    INTEGER, INTENT(IN) :: nmark,n
@@ -746,6 +816,8 @@
    REAL(dp), POINTER, CONTIGUOUS :: d(:,:)
    INTEGER :: i
 
+   !Never deformed: initial orientations and equal volumes. Compact storage: n words with the orientations, then the volume
+   !fractions (two in each word, read as single precision numbers). Full storage: 5 numbers in double precision per crystal
    IF(.NOT. ALLOCATED(fab(ip,m)%b)) THEN
       q = q0 ; f = 1._wk/REAL(ncr,wk)
    ELSE IF(compact) THEN
@@ -768,6 +840,7 @@
    REAL(dp), POINTER, CONTIGUOUS :: d(:,:)
    INTEGER :: i
 
+   !Allocate the memory the first time, then write in the same order as in fab_get
    IF(.NOT. ALLOCATED(fab(ip,m)%b)) ALLOCATE(fab(ip,m)%b(fab_words(ncr)))
    IF(compact) THEN
       CALL packq(ncr,q,fab(ip,m)%b)
@@ -817,22 +890,27 @@
 
 !$omp simd private(a1,a2,a3,a4,x,y,z,s,l1,l2,l3,k,ix,iy,iz)
    DO i = 1, n
+      !Step 1: index k (0-3) of the largest component. MERGE is used in place of IF, so that the loop is vectorised
       a1 = ABS(q(i,1)) ; a2 = ABS(q(i,2)) ; a3 = ABS(q(i,3)) ; a4 = ABS(q(i,4))
       l1 = a1 >= MAX(a2,MAX(a3,a4))
       l2 = (.NOT. l1) .AND. a2 >= MAX(a3,a4)
       l3 = (.NOT. l1) .AND. (.NOT. l2) .AND. a3 >= a4
       k = MERGE(0,MERGE(1,MERGE(2,3,l3),l2),l1)
+      !Step 2: change the sign of the quaternion if the largest component is < 0, so that it can be found from the others
       s = MERGE(q(i,1),MERGE(q(i,2),MERGE(q(i,3),q(i,4),l3),l2),l1)
       s = SIGN(pscal,s)
+      !Step 3: the other three components, in their order
       x = MERGE(q(i,2),q(i,1),l1)
       y = MERGE(q(i,3),q(i,2),l1 .OR. l2)
       z = MERGE(q(i,4),q(i,3),l1 .OR. l2 .OR. l3)
+      !Step 4: convert them to integers and put them in one word: k in bits 60-61, x in 40-59, y in 20-39, z in 0-19
       ix = NINT(x*s)+ioff ; iy = NINT(y*s)+ioff ; iz = NINT(z*s)+ioff
       p(i) = IOR(ISHFT(INT(k,i8),60),IOR(ISHFT(INT(ix,i8),40),IOR(ISHFT(INT(iy,i8),20),INT(iz,i8))))
    END DO
 
    END SUBROUTINE packq
 
+   !!! Inverse of packq
    SUBROUTINE unpackq(n,p,q)
 
    INTEGER, INTENT(IN) :: n
@@ -845,11 +923,14 @@
 
 !$omp simd private(x,y,z,d,k)
    DO i = 1, n
+      !Step 1: read the index of the largest component and the three integers, and convert them to real numbers
       k = INT(ISHFT(p(i),-60))
       x = rs*REAL(INT(IAND(ISHFT(p(i),-40),INT(m20,i8)))-ioff,wk)
       y = rs*REAL(INT(IAND(ISHFT(p(i),-20),INT(m20,i8)))-ioff,wk)
       z = rs*REAL(INT(IAND(p(i),INT(m20,i8)))-ioff,wk)
+      !Step 2: largest component, from the unit length of the quaternion
       d = SQRT(MAX(0._wk,1-x*x-y*y-z*z))
+      !Step 3: put the four components back in their order
       q(i,1) = MERGE(d,x,k == 0)
       q(i,2) = MERGE(x,MERGE(d,y,k == 1),k == 0)
       q(i,3) = MERGE(y,MERGE(d,z,k == 2),k <= 1)

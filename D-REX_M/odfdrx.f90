@@ -35,6 +35,12 @@
 ! the strain of consecutive cycles is added, in the rotating frame, and applied to the crystals when it
 ! reaches odfstep: the crystals are not updated at each cycle when the time step is small
 !
+! Order of the calls
+!    odf_init (once): coefficients of d and o for each crystal
+!    odftex_step (each cycle and aggregate): rotates the frame with the flow and adds the strain
+!    odf_flush, odf_advance: apply the added strain to the crystals (x = cos psi, y = sin psi, ln v)
+!    odf_getacs (output): orientations and volume fractions, needed by the elastic tensors
+!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    MODULE odfstore
@@ -74,7 +80,9 @@
    ALLOCATE(odfa(nmark),odfacs0(n,3,3),odfg(n,10))
    odfacs0 = acs0
 
-   !Coefficients of E11-E33, E22-E33, E23, E13, E12
+   !The strain rate has no trace, and 5 numbers are sufficient: E11-E33, E22-E33, E23, E13, E12. d and o are linear functions
+   !of them. Here are their coefficients for each crystal: columns 1-5 for d = (a0.E.a0 - b0.E.b0)/2, 6-10 for o = a0.E.b0.
+   !The components with p /= q appear twice in the products
    DO k = 1, 5 ; DO i = 1, n
       odfg(i,k) = REAL(0.5d0*(acs0(i,1,p(k))*acs0(i,1,q(k)) - acs0(i,2,p(k))*acs0(i,2,q(k))),wk)
       odfg(i,k+5) = REAL(0.5d0*(acs0(i,1,p(k))*acs0(i,2,q(k)) + acs0(i,2,p(k))*acs0(i,1,q(k))),wk)
@@ -106,9 +114,11 @@
    REAL(wk) :: v(nodf,3)
    INTEGER :: i,j
 
-   !Copy with all the strain applied
+   !Step 1: copy with all the strain applied
    CALL odf_current(m,rlam,v)
 
+   !Step 2: axes in the rotating frame, a = cos(psi)*a0 + sin(psi)*b0 ; b = cos(psi)*b0 - sin(psi)*a0 ; c = c0, and then in
+   !the external frame (matrix r)
    r = odf_rotmat(odfa(m)%q)
 
    DO j = 1, 3
@@ -123,6 +133,7 @@
       END DO
    END DO
 
+   !Step 3: volume fractions, from their logarithms. The maximum is subtracted to avoid too large numbers
    odf = EXP(DBLE(v(:,3)) - MAXVAL(v(:,3)))
    odf = odf/SUM(odf)
 
@@ -135,6 +146,7 @@
    DOUBLE PRECISION, INTENT(IN) :: rlam
    REAL(wk), INTENT(OUT) :: v(nodf,3)
 
+   !Not allocated: initial texture, psi = 0
    IF(ALLOCATED(odfa(m)%v)) THEN
       v = odfa(m)%v
    ELSE
@@ -151,6 +163,7 @@
    INTEGER, INTENT(IN) :: m
    DOUBLE PRECISION, INTENT(IN) :: rlam
 
+   !es/s is the mean strain rate, divided by eii, during the strain s
    IF(odfa(m)%s <= 0d0) RETURN
    IF(.NOT. ALLOCATED(odfa(m)%v)) THEN
       ALLOCATE(odfa(m)%v(nodf,3))
@@ -192,11 +205,13 @@
 
 !$omp simd private(d,o,t,u,v,r,s)
    DO i = 1, n
+      !Step 1: coefficients d and o of this crystal for the present strain rate
       d = g(i,1)*en(1) + g(i,2)*en(2) + g(i,3)*en(3) + g(i,4)*en(4) + g(i,5)*en(5)
       o = g(i,6)*en(1) + g(i,7)*en(2) + g(i,8)*en(3) + g(i,9)*en(4) + g(i,10)*en(5)
-      !t = tanh(r*h)/r, r*h <= odfstep
+      !Step 2: t = tanh(r*h)/r, r*h <= odfstep. Series with 3 terms, sufficient for so small values
       t = (d*d + o*o)*h*h
       t = h*(1._wk - t*(1._wk/3 - t*(2._wk/15)))
+      !Step 3: s = part of a.E.a that depends on psi, before the step. Then new cos(psi) and sin(psi), normalised (see above)
       u = d*x(i) + o*y(i)
       v = o*x(i) - d*y(i)
       s = x(i)*u + y(i)*v
@@ -205,6 +220,8 @@
       r = 1._wk/SQRT(u*u + v*v)
       x(i) = u*r
       y(i) = v*r
+      !Step 4: change of the logarithm of the volume = lambda * change of a.E.a. The mean over the crystals is not needed,
+      !because the volumes are normalised in odf_getacs
       lnv(i) = lnv(i) + rlam*(x(i)*(d*x(i) + o*y(i)) + y(i)*(o*x(i) - d*y(i)) - s)
    END DO
 
@@ -276,7 +293,7 @@
    DOUBLE PRECISION :: eii,h,rlam,r12,r23,qh(4),q(4),ec(3,3),r(3,3),evects(3,3),evals(3)
    LOGICAL :: limited
 
-   !Square root of the second invariant of the strain rate tensor
+   !Step 1: square root of the second invariant of the strain rate tensor
    eii = SQRT(0.5d0*SUM(e(tid,:,:)**2))
    IF(.NOT. eii*fractdisl > 0d0) RETURN
    rlam = lambda(rocktype(m))
@@ -286,7 +303,7 @@
       stop
    END IF
 
-   !Limits the FSE to prevent excessively concentrated textures: when it is too long only the
+   !Step 2: limits the FSE to prevent excessively concentrated textures: when it is too long only the
    !rotation of the flow is applied
    limited = .FALSE.
    IF(.NOT. odf_fsesmall(Fij(:,:,m),Mob(rocktype(m)))) THEN
@@ -296,17 +313,21 @@
       limited = r12 > Mob(rocktype(m)) .OR. r23 > Mob(rocktype(m))
    END IF
 
+   !Step 3: divide the cycle in steps with a strain of odfstep at most
    nstep = MAX(1,CEILING(dt*fractdisl*eii/odfstep - 1d-6))
    h = dt*fractdisl/nstep
 
-   !Rotation of the flow in half a step
+   !Step 4: rotation of the flow in half a step. The vector is half the vorticity (axial vector of the spin) * h/2
    qh = odf_rotvec(0.25d0*h*(/ l(tid,3,2)-l(tid,2,3), l(tid,1,3)-l(tid,3,1), l(tid,2,1)-l(tid,1,2) /))
 
    q = odfa(m)%q
    DO i = 1, nstep
 
+      !Step 5: frame at the middle of the step
       q = odf_qmul(qh,q)
 
+      !Step 6: add the strain of this step, with the components in the rotating frame (ec). If the sum would exceed odfstep,
+      !apply first the strain of the previous steps to the crystals
       IF(.NOT. limited) THEN
          IF(odfa(m)%s + h*eii > odfstep*(1d0 + 1d-6)) CALL odf_flush(m,rlam)
          r = odf_rotmat(q)
@@ -315,6 +336,7 @@
          odfa(m)%s = odfa(m)%s + h*eii
       END IF
 
+      !Step 7: frame at the end of the step
       q = odf_qmul(qh,q)
 
    END DO

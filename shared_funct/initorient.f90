@@ -78,7 +78,9 @@
 
    ALLOCATE(q(n,4),f(n,4))
 
-!!! Super-Fibonacci set
+!!! Step 1: super-Fibonacci set. The orientations are along two spirals on the sphere of the unit quaternions: the squares
+!!! of the two radii r1,r2 change linearly with i, and the two angles al,be increase with constant steps. The numbers phisf
+!!! and psisf are those given in the article
 
    DO i = 1, n
       s = REAL(i,8) - 0.5d0
@@ -87,8 +89,10 @@
       q(i,:) = (/ r1*SIN(al),r1*COS(al),r2*SIN(be),r2*COS(be) /)
    END DO
 
-!!! Minimise the repulsive energy. The largest step decreases from 0.2 to 0.002 times the mean distance
+!!! Step 2: minimise the repulsive energy, moving each orientation away from the others. The largest step decreases
+!!! from 0.2 to 0.002 times the mean distance
 
+   !Mean distance: volume of the space of the orientations of an orthorhombic crystal, divided by n, to the power 1/3
    step = 0.2d0*(twopi**2/(16d0*n))**(1d0/3d0)
 
    DO it = 1, niter
@@ -96,16 +100,19 @@
       !$omp parallel do schedule(static) default(shared) private(i,j,qi,c,w,f1,f2,f3,f4,fq)
       DO i = 1, n
 
+         !Step 2a: force on crystal i, sum of the repulsions of all the others
          qi = q(i,:)
          f1 = 0d0 ; f2 = 0d0 ; f3 = 0d0 ; f4 = 0d0
 
-         !Crystal j and its equivalents, rotated by 180 degrees about the crystal axes 1, 2 and 3
+         !Crystal j and its equivalents, rotated by 180 degrees about the crystal axes 1, 2 and 3:
+         !c = cos(omega/2) = product of the two quaternions ; w = c/sin(omega/2)**8 = repulsion (derivative of the energy)
          !$omp simd private(c,w) reduction(+:f1,f2,f3,f4)
          DO j = 1, n
             c(1) =  qi(1)*q(j,1) + qi(2)*q(j,2) + qi(3)*q(j,3) + qi(4)*q(j,4)
             c(2) = -qi(1)*q(j,2) + qi(2)*q(j,1) - qi(3)*q(j,4) + qi(4)*q(j,3)
             c(3) = -qi(1)*q(j,3) + qi(2)*q(j,4) + qi(3)*q(j,1) - qi(4)*q(j,2)
             c(4) = -qi(1)*q(j,4) - qi(2)*q(j,3) + qi(3)*q(j,2) + qi(4)*q(j,1)
+            !No repulsion of a crystal on itself, but its 3 equivalents count
             c(1) = MERGE(0d0,c(1),i == j)
             w(1) = c(1)/MAX(1d0-c(1)**2,1d-8)**4
             w(2) = c(2)/MAX(1d0-c(2)**2,1d-8)**4
@@ -117,12 +124,14 @@
             f4 = f4 - w(1)*q(j,4) - w(2)*q(j,3) + w(3)*q(j,2) - w(4)*q(j,1)
          END DO
 
+         !Step 2b: remove the component of the force along qi, that would only change the length of the quaternion
          fq = f1*qi(1) + f2*qi(2) + f3*qi(3) + f4*qi(4)
          f(i,:) = (/ f1,f2,f3,f4 /) - fq*qi
 
       END DO
       !$omp end parallel do
 
+      !Step 2c: move the orientations. The displacement is step*force/(rms force), but not larger than step
       frms = SQRT(SUM(f**2)/n)
       IF(frms <= 0d0) EXIT
 
@@ -136,7 +145,7 @@
 
    END DO
 
-!!! Rotation of the whole set by the quaternion g, and direction cosines
+!!! Step 3: rotation of the whole set by the quaternion g (product q*g), and direction cosines
 
    DO i = 1, n
       qi = q(i,:)
@@ -173,6 +182,7 @@
    DOUBLE PRECISION :: phi1,theta,phi2
    DOUBLE PRECISION, ALLOCATABLE :: ran0(:),xe1(:),xe2(:),xe3(:)
 
+   !Step 1: three random numbers between 0 and 1 for each crystal
    ALLOCATE(xe1(size),xe2(size),xe3(size))
    ALLOCATE(ran0(3*size))
 
@@ -185,6 +195,8 @@
 
    i = 1
 
+   !Step 2: Euler angles. The grid is regular in phi1, cos(theta) and phi2, so that all the cells have the same volume, and
+   !the random numbers give the position inside each cell
    DO j1 = 1, size3 ; DO j2 = 1, size3 ; DO j3 = 1, size3
       xe1(i) = (REAL(j1)-ran0(i))/REAL(size3)*ACOS(-1d0)
       xe2(i) = ACOS(-1d0 + (REAL(j2)-ran0(size+i))/REAL(size3)*2d0)
@@ -194,6 +206,7 @@
 
    DO i = 1, size
 
+      !Step 3: direction cosines of the three crystal axes
       phi1 = xe1(i) ; theta = xe2(i) ; phi2 = xe3(i)
 
       acs0(i,1,1) = COS(phi2)*COS(phi1)-COS(theta)*SIN(phi1)*SIN(phi2)

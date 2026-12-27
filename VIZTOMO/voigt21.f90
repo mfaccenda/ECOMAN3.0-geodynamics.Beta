@@ -45,6 +45,9 @@
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! Compact storage of the elastic tensors: 21 independent moduli          !!!
 !!! The order is that of the dataset 'Sav' of the Cijkl*.h5 files          !!!
+!!!                                                                        !!!
+!!! The 6x6 matrix of a tensor is symmetric: only 21 of its 36 moduli are  !!!
+!!! different. Less memory and shorter loops over the nodes of the grid    !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    MODULE voigt21
@@ -69,6 +72,7 @@
    DOUBLE PRECISION, INTENT(OUT) :: C(6,6)
    INTEGER :: i
 
+   !Each modulus is also copied on the other side of the diagonal
    DO i = 1,21
       C(irow(i),icol(i)) = S(i)
       C(icol(i),irow(i)) = S(i)
@@ -95,6 +99,7 @@
    DOUBLE PRECISION, INTENT(IN)  :: PwaveMod,SwaveMod
    DOUBLE PRECISION, INTENT(OUT) :: S(21)
 
+   !C11 = C22 = C33 = P-wave modulus ; C44 = C55 = C66 = S-wave modulus ; C12 = C13 = C23 = C11 - 2*C44 ; the others = 0
    S = 0d0
    S(v11:v33) = PwaveMod
    S(v23:v12) = PwaveMod - 2d0*SwaveMod
@@ -109,6 +114,8 @@
    DOUBLE PRECISION, INTENT(OUT) :: PwaveMod,SwaveMod
    DOUBLE PRECISION :: a,b,c
 
+   !Sums of the moduli with the same position in an isotropic tensor. The combinations below (Voigt average) do not change
+   !when the tensor is rotated
    a = S(v11) + S(v22) + S(v33)
    b = S(v23) + S(v13) + S(v12)
    c = S(v44) + S(v55) + S(v66)
@@ -124,6 +131,7 @@
    DOUBLE PRECISION, INTENT(INOUT) :: S(21)
    DOUBLE PRECISION :: acs(3,3),C(6,6),Crot(6,6)
 
+   !21 moduli -> matrix -> rotated matrix -> 21 moduli
    CALL unpack21(S,C)
    CALL rotvoigt(C,acs,Crot)
    CALL pack21(Crot,S)
@@ -137,6 +145,8 @@
    DOUBLE PRECISION, INTENT(OUT) :: G(3,3)
    DOUBLE PRECISION :: xx,yy,zz,yz,xz,xy
 
+   !G(i,k) = C(ijkl)*n(j)*n(l), written with the Voigt moduli. The eigenvalues of G are density * velocity**2 of the 3
+   !seismic waves that propagate along n, and the eigenvectors are their polarizations
    xx = n(1)*n(1) ; yy = n(2)*n(2) ; zz = n(3)*n(3)
    yz = n(2)*n(3) ; xz = n(1)*n(3) ; xy = n(1)*n(2)
 
@@ -146,6 +156,7 @@
    G(2,3) = S(v56)*xx + S(v24)*yy + S(v34)*zz + (S(v23)+S(v44))*yz + (S(v36)+S(v45))*xz + (S(v25)+S(v46))*xy
    G(1,3) = S(v15)*xx + S(v46)*yy + S(v35)*zz + (S(v36)+S(v45))*yz + (S(v13)+S(v55))*xz + (S(v14)+S(v56))*xy
    G(1,2) = S(v16)*xx + S(v26)*yy + S(v45)*zz + (S(v25)+S(v46))*yz + (S(v14)+S(v56))*xz + (S(v12)+S(v66))*xy
+   !G is symmetric
    G(3,2) = G(2,3) ; G(3,1) = G(1,3) ; G(2,1) = G(1,2)
 
    END SUBROUTINE christoffel

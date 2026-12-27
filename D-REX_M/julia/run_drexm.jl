@@ -35,8 +35,10 @@ pbs = (nodes    = 1,
 
 for M in mobility
 
+    # Copy of the input with the value of this model, and its own output folder
     q = change(p, "Mob(1)" => M, "output_dir" => joinpath(outdir, "Mob_$M"))
 
+    # Wait until the run ends, or submit the job and go on with the next model
     if mode == "run"
         run_drexm(q; threads = threads)
     else
