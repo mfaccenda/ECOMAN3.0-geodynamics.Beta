@@ -53,8 +53,8 @@
 # icosahedral grid. 0 = Yin-Yang grids set with axes 1 and 3, needed for the PSI and specfem3D files
   0.0d0  # icofact
 
-      1  # vpvsmod:      Vp, Vs (1) isotropic or (2) along the cosx1,cosx2,cosx3 direction
-      1  # dvpvsmod:     dVp,dVs with respect to (1) horizontally averaged Vp,Vs or (2) vertical reference profile
+      1  # vpvsmod:      Vp, Vs (1) isotropic, (2) along the cosx1,cosx2,cosx3 direction, (3) Vsv, (4) Vsh, (5) isotropic Vs (Voigt average of Vsv and Vsh). Vp is isotropic for 3, 4, 5
+      1  # dvpvsmod:     dVp,dVs with respect to (1) horizontally averaged Vp,Vs or (2) vertical reference profile; dVs of (3) Vsv, (4) Vsh, (5) isotropic Vs (Voigt average of Vsv and Vsh) with respect to its horizontal average, for any vpvsmod > 0
       0  # zoeppritzmod: Vp, Vs (1) isotropic or (2) along the cosx1,cosx2,cosx3 direction 
 
    90d0  # cosx1: angle (in degrees) from axis 1 of incoming seismic wave when directionmod active

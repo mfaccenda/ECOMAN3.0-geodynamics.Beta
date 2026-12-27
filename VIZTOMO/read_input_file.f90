@@ -152,6 +152,10 @@
    call read_par_int(15,vpvsmod)
    call read_par_int(15,dvpvsmod)
    if(vpvsmod == 0 .and. dvpvsmod > 0) write(*,"(a)"),'WARNING: dvpvsmod is > 0, but vpvsmod is = 0, so no dVp and dVs will be printed' 
+   if(vpvsmod < 0 .or. vpvsmod > 5 .or. dvpvsmod < 0 .or. dvpvsmod > 5) then
+      write(*,"(a)"),'ERROR: vpvsmod and dvpvsmod must be between 0 and 5'
+      stop
+   end if
    call read_par_int(15,zoeppritzmod)
 
    call read_par_double(15,cosx1)

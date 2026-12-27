@@ -696,11 +696,16 @@ IF(vpvsmod > 0 ) THEN
    ALLOCATE(Vp(nodenum*yinyang),Vs(nodenum*yinyang))
 
    Vp = 0d0 ; Vs = 0d0 
+
+   IF(dvpvsmod > 0) THEN
+      ALLOCATE(dVp(nodenum*yinyang),dVs(nodenum*yinyang))
+      dVp = 0d0 ; dVs = 0d0
+   END IF
    
    !$omp parallel & 
-   !$omp shared(Savn,Rhon,fsen,Vp,Vs,X1,X3) &
+   !$omp shared(Savn,Rhon,fsen,Vp,Vs,dVs,X1,X3) &
    !$omp private(yyy,i1,i2,i3,gi,PwaveMod,SwaveMod) &    
-   !$omp firstprivate(vpvsmod,pi,ln_fse_min,x,y,z,nx11,nx21,nx31)
+   !$omp firstprivate(vpvsmod,dvpvsmod,pi,ln_fse_min,x,y,z,nx11,nx21,nx31)
    !$omp do collapse(3) schedule(guided)
    DO yyy=1,yinyang
    DO i3=1,nx31
@@ -718,17 +723,28 @@ IF(vpvsmod > 0 ) THEN
 
          END IF
 
-         IF(vpvsmod == 1 .OR. fsen(gi) < ln_fse_min) THEN
+         IF(vpvsmod /= 2 .OR. fsen(gi) < ln_fse_min) THEN
      
             PwaveMod = 0d0; SwaveMod = 0d0 
             !Isotropic Vp,Vs, useful to see only thermal anomalies
             !Calculate isotropic Vp and Vs by finding isotropic part of the elastic tensor
             CALL PSwavemod(Savn(:,gi),Pwavemod,Swavemod)
+
+            !Vsv, Vsh or their Voigt average. Vp is isotropic
+            IF(vpvsmod > 2 .AND. fsen(gi) >= ln_fse_min) SwaveMod = SVSHmod(vpvsmod,cartspher,Savn(:,gi))
      
          END IF
      
          Vp(gi) = (PwaveMod*1e+9/Rhon(gi))**0.5d0
          Vs(gi) = (SwaveMod*1e+9/Rhon(gi))**0.5d0
+
+         !Velocity used for dVs: Vs, or the one selected with dvpvsmod = 3, 4, 5
+         IF(dvpvsmod > 0) dVs(gi) = Vs(gi)
+         IF(dvpvsmod > 2) THEN
+            CALL PSwavemod(Savn(:,gi),Pwavemod,Swavemod)
+            IF(fsen(gi) >= ln_fse_min) SwaveMod = SVSHmod(dvpvsmod,cartspher,Savn(:,gi))
+            dVs(gi) = (SwaveMod*1e+9/Rhon(gi))**0.5d0
+         END IF
 
       END IF
    
@@ -753,7 +769,7 @@ IF(vpvsmod > 0 ) THEN
          gi = nodenum*(yyy-1) + i1 + (i2-1)*y + (i3-1)*z
          IF(Rhon(gi) > 0) THEN
             Vpref(i2)= Vpref(i2) + Vp(gi)*wref(i1,i3,yyy)
-            Vsref(i2)= Vsref(i2) + Vs(gi)*wref(i1,i3,yyy)
+            Vsref(i2)= Vsref(i2) + dVs(gi)*wref(i1,i3,yyy)
             wtot=wtot+wref(i1,i3,yyy)
          END IF
       END DO
@@ -764,10 +780,6 @@ IF(vpvsmod > 0 ) THEN
    END DO
    !$omp end parallel do
 
-   ALLOCATE(dVp(nodenum*yinyang),dVs(nodenum*yinyang))
-
-   dVp = 0d0 ; dVs = 0d0
-   
    !$omp parallel & 
    !$omp shared(Savn,Rhon,fsen,Vp,Vs,dVp,dVs,Vpref,Vsref,Rhoref,X1,X3) &
    !$omp private(yyy,i1,i2,i3,gi,giref) &    
@@ -784,13 +796,14 @@ IF(vpvsmod > 0 ) THEN
       IF(Rhon(gi) > 0) THEN     
      
          !Compare with velocities from reference vertical profile
-         IF(dvpvsmod > 1) THEN
+         IF(dvpvsmod == 2) THEN
+            dVs(gi) = 0d0
             IF(Vp(gi) > 0 .AND. Vp(giref) > 0) dVp(gi) = (Vp(gi) - Vp(giref))/Vp(giref)*100d0
             IF(Vs(gi) > 0 .AND. Vs(giref) > 0) dVs(gi) = (Vs(gi) - Vs(giref))/Vs(giref)*100d0
          !Compare with mean velocities at given depth
          ELSE
             IF(Vp(gi) > 0 .AND. Vpref(i2) > 0) dVp(gi) = (Vp(gi) - Vpref(i2))/Vpref(i2)*100d0
-            IF(Vs(gi) > 0 .AND. Vsref(i2) > 0) dVs(gi) = (Vs(gi) - Vsref(i2))/Vsref(i2)*100d0
+            IF(dVs(gi) > 0 .AND. Vsref(i2) > 0) dVs(gi) = (dVs(gi) - Vsref(i2))/Vsref(i2)*100d0
          END IF
 
       !If empty, assign reference values 
@@ -1301,6 +1314,12 @@ IF(vpvsmod > 0 .OR. zoeppritzmod > 0 .OR. radialmod > 0 .OR. azimod > 0) THEN
 
       print *
       IF(vpvsmod == 1) print *,'Save isotropic seismic velocities and anomalies'
+      IF(vpvsmod == 3) print *,'Save isotropic Vp and Vsv, and anomalies'
+      IF(vpvsmod == 4) print *,'Save isotropic Vp and Vsh, and anomalies'
+      IF(vpvsmod == 5) print *,'Save isotropic Vp and Voigt average Vs = ((2*Vsv^2 + Vsh^2)/3)^0.5, and anomalies'
+      IF(dvpvsmod == 3) print *,'dVs is the anomaly of Vsv'
+      IF(dvpvsmod == 4) print *,'dVs is the anomaly of Vsh'
+      IF(dvpvsmod == 5) print *,'dVs is the anomaly of the Voigt average Vs'
       IF(vpvsmod == 2) THEN
          write(*,'(a)') ' Save seismic velocities and anomalies along direction with angular distances from:'
          write(*,'(a,1f6.2,a,1f6.2,a,1f6.2,a)') ' axis 1 =',cosx1,' (deg) , axis 2 = ',cosx2,' (deg), axis 3 = ',cosx3,' (deg)'

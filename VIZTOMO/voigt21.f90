@@ -125,6 +125,31 @@
 
    END SUBROUTINE PSwavemod
 
+   !!! S-wave modulus of the velocity selected with itype: 3 = Vsv, 4 = Vsh, 5 = their Voigt average
+   !!! The vertical is axis 2 in Cartesian models (cartspher = 1), axis 3 in the local frame of polar and spherical models
+   PURE FUNCTION SVSHmod(itype,cartspher,S) RESULT(SwaveMod)
+
+   INTEGER, INTENT(IN) :: itype,cartspher
+   DOUBLE PRECISION, INTENT(IN) :: S(21)
+   DOUBLE PRECISION :: SwaveMod,L,N
+
+   !Averages over all the horizontal directions: L = density * Vsv**2, N = density * Vsh**2, as for radialmod
+   IF(cartspher == 1) THEN
+      L = 0.5d0*(S(v44) + S(v66))
+      N = 0.125d0*(S(v11) + S(v33)) - 0.25d0*S(v13) + 0.5d0*S(v55)
+   ELSE
+      L = 0.5d0*(S(v44) + S(v55))
+      N = 0.125d0*(S(v11) + S(v22)) - 0.25d0*S(v12) + 0.5d0*S(v66)
+   END IF
+
+   SELECT CASE(itype)
+      CASE(3) ; SwaveMod = L
+      CASE(4) ; SwaveMod = N
+      CASE DEFAULT ; SwaveMod = (2d0*L + N)/3d0
+   END SELECT
+
+   END FUNCTION SVSHmod
+
    !!! Rotate the 21 moduli with the rotation matrix acs
    SUBROUTINE rot21(S,acs)
 

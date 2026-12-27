@@ -149,6 +149,12 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
 
 - `VIZTOMO` (2026-12-26): with `azimod` = 1 the azimuthal anisotropy (`azianis` files of 3D models, `eulerian` files of 2D models) is the peak-to-peak variation of Vsv with azimuth in %, 100*sqrt(Gc^2+Gs^2)/L, as in the `tomo` files. Before, it was sqrt(Gc^2+Gs^2) in GPa. The scale bar is now 1% (before, 1 GPa)
 
+- `VIZTOMO` (2026-12-27): new options for `Vs` and `dVs` of the Eulerian grid: 3 = Vsv, 4 = Vsh, 5 = isotropic Vs from the Voigt average of both, ((2*Vsv^2 + Vsh^2)/3)^0.5, as `tomosv` = 2
+   - `vpvsmod` = 3, 4, 5: velocity written in `Vs`. `Vp` is isotropic. The anomalies follow it when `dvpvsmod` = 1 or 2
+   - `dvpvsmod` = 3, 4, 5: velocity used for `dVs`, relative to its horizontal average, whatever the velocity in `Vs`. For example, `vpvsmod` = 1 and `dvpvsmod` = 3 give the isotropic Vs and the anomaly of Vsv
+   - options 1 and 2 do not change. Option 1 uses the isotropic part of the whole elastic tensor, so it differs from option 5 when the tensor is anisotropic
+   - nodes that are not sufficiently deformed (`ln_fse < ln_fse_min`) are isotropic, as for `radialmod`
+
 Corrections (2026-12-26) in `D_REX_M`, included in the new calculation of the velocity gradient:
    - 2D models: the velocity gradient was wrong in the cells next to the non-periodic boundaries, because the derivatives normal to the boundary were 0 at the boundary nodes
    - 2D models in polar coordinates with ODFTEX: the condition of incompressibility was applied to the derivatives along Phi and R of the Cartesian components, which have different units
