@@ -51,9 +51,10 @@
 
    !! interval of calculation of the LPO in time      
    INTEGER :: Tinit, Tstep, Tend, OutputStep, tnum, numdt, nt
+   INTEGER :: fieldtype ! 1 = instantaneous fields; 2 = averaged fields. See timeinterp.f90
    INTEGER :: ncyctot,ncycmax !26062024
    ! time step and file number
-   DOUBLE PRECISION :: dt,timesum,dt0,timesum0,timemax,pi,deg2rad,strainmax
+   DOUBLE PRECISION :: dt,timesum,dt0,timemax,pi,deg2rad,strainmax
    CHARACTER (3) :: dt_to_str
    ! Operating modes
    INTEGER :: texmod,drexlpoinitmod,fsemod,ptmod,fractdislmod,fabrictransformmod,uppermantlemod,eosmod,fossilfabric

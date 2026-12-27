@@ -86,14 +86,6 @@
    rankMPI = rankMPI + 1
    !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   if (rankMPI .eq. 1 ) then
-      OPEN(19,file='cycle.txt',status='replace')
-      write(19,"(a)")  'VTP file number'
-      write(19,'(i4)') t
-      write(19,"(a)")  'Cycle'
-      CLOSE(19)
-   endif
-
    str1=trim(input_dir)
    write(dt_str5,'(i5.5)') t
    str='vtp'//dt_str5//'.h5'
@@ -113,31 +105,15 @@
 
    CALL H5open_f (error)
 
-   !Time-dependent flow: time of the previous file. It does not depend on the order in which the files are loaded
-   dims1D = 2
-   IF(t > Tinit) THEN
-      write(dt_str5,'(i5.5)') t-Tstep
-      CALL H5Fopen_f(str1//'vtp'//dt_str5//'.h5', H5F_ACC_RDONLY_F, file_id, error)
-      CALL loadsave_double(1,1,file_id,dims1D,H5T_NATIVE_DOUBLE,datadb,'Time',0)
-      CALL H5Fclose_f(file_id, error)
-      timesum0 = datadb(2)
-   END IF
-
    ! Open a new file using default properties.
 
    CALL H5Fopen_f(filename, H5F_ACC_RDONLY_F, file_id, error)
 
    !Load input parameters
+   dims1D = 2
    CALL loadsave_double(1,1,file_id,dims1D,H5T_NATIVE_DOUBLE,datadb,'Time',0)
    dt0=datadb(1)
    timesum=datadb(2)
-
-   !The flow of a file is used from the time of the previous file to the time of the file.
-   !For the first file, this interval is given by the first value of 'Time'
-   IF(t > Tinit) dt0 = timesum - timesum0
-   IF(Tinit < Tend .AND. .NOT. dt0 > 0d0) THEN
-      if ( rankMPI .eq. 1 ) print *,'Time interval of ',trim(str),' not positive: check the attribute Time = ',datadb ; stop
-   END IF
 
    !Finite element grid
    IF(feactive) THEN
@@ -364,8 +340,10 @@
 
 !!! Compute true timestep and number of cycles for the current velocity field
 
-10 IF(Tinit <  Tend) ttime = dt0     
-   IF(Tinit == Tend) ttime = timemax
+   !Time-dependent flow: see timeinterp.f90
+10 IF(Tinit < Tend) RETURN
+
+   ttime = timemax
 
    numdt = FLOOR(ttime/dt)
    rem =MOD(ttime,dt)

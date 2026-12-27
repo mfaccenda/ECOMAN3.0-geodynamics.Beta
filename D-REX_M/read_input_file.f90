@@ -110,6 +110,19 @@
    call read_par_int(15,Tend)
    call read_par_int(15,OutputStep)
    call read_par_double(15,timemax)
+   call read_par_char(15,str)
+   !The name is checked too, because this line is missing in the input files of previous versions
+   fieldtype = 0
+   IF(INDEX(str,'fieldtype') > 0) read(str,*,iostat=i) fieldtype
+   IF(fieldtype < 1 .OR. fieldtype > 2) THEN
+      if (rankMPI .eq. 1 ) then
+         write(*,"(a)") ' Missing or wrong fieldtype. The line after timemax must be, for example:'
+         write(*,"(a)") '    1 # fieldtype (1: instantaneous fields -> cubic interpolation; 2: averaged fields -> parabolic interpolation)'
+         flush(6)
+      endif
+      call MPI_BARRIER(MPI_COMM_WORLD,errMPI) ! wait until the message is written
+      stop
+   END IF
    !call read_par_double(15,strainmax)
    strainmax = 5.0d0
    ncycmax = 50000
@@ -120,6 +133,8 @@
       write(*,"(a,i5)") ' OutputStep : ',OutputStep
       write(*,*)
       if(Tinit == Tend) write(*,"(a,E14.3)")  ' Tinit = Tend --> steady-state flow for ',timemax
+      if(Tinit < Tend .AND. fieldtype == 1) write(*,"(a,i5,a)") ' fieldtype :  ',fieldtype,' --> instantaneous fields, cubic interpolation in time'
+      if(Tinit < Tend .AND. fieldtype == 2) write(*,"(a,i5,a)") ' fieldtype :  ',fieldtype,' --> averaged fields, parabolic interpolation in time'
       write(*,*)
       write(*,"(a,f8.2)") ' Max. strain : ',strainmax
       write(*,*)

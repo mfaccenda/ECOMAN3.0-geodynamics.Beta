@@ -49,6 +49,7 @@
    SUBROUTINE init0(input_dir,output_dir)
 
    USE comvar
+   USE timeinterp
    USE fabstore
    USE odfstore
    USE hdf5
@@ -261,6 +262,9 @@
       ALLOCATE(Fd(yy,nx1,nx2,nx3))
       memnodes = memnodes + nodenum*yy*2 !Including Fd0 in loadsave.f90
    END IF
+   Ui = 0d0
+   !Files kept in memory to interpolate in time (single precision, see timeinterp.f90)
+   IF(Tinit < Tend) memnodes = memnodes + (5-fieldtype)*0.5d0*nodenum*yy*(3 + 2*MIN(ptmod,1) + MIN(fractdislmod,1))
 
    x1stp = (x1max-x1min)/dble(nx1-1)
    x2stp = (x2max-x2min)/dble(nx2-1)
@@ -303,16 +307,8 @@
       write(*,*)
    endif
 
-   ncycmax = 0
-   DO t = Tinit , Tend , Tstep 
-
-!!! Load file with velocity components
-      CALL load(0,t,input_dir)
-      
-      ncycmax = ncycmax + numdt
-
-   END DO
-   ncycmax = ncycmax + 1 !add 1 cycle to save initial setup
+!!! Time interval and number of cycles of each file
+   CALL time_intervals(input_dir)
 
    if ( rankMPI .eq. 1 ) then
       write(*,'(a,i13)') ' TOTAL NUMBER OF CYCLES FOR THE RUN + INITIAL SETUP = ',ncycmax

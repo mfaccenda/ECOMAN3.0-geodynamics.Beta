@@ -17,6 +17,7 @@
    80 # Tend
  1000 # OutputStep
  3.15576e+15 # timemax: max timespan in sec (or adimensional time) for steady-state conditions
+    1 # fieldtype (1: instantaneous fields -> cubic interpolation; 2: averaged fields -> parabolic interpolation)
 
 # B) DEFINE THE COMPUTATIONAL DOMAIN
  

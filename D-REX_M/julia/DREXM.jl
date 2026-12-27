@@ -30,7 +30,7 @@ db(r)     = ["single_crystal_elastic_db($r,$i)" for i in 1:2]
 
 const NAMES = vcat(
     ["nproc1", "nproc2", "nproc3", "input_dir", "output_dir"],
-    ["Tinit", "Tstp", "Tend", "OutputStep", "timemax"],
+    ["Tinit", "Tstp", "Tend", "OutputStep", "timemax", "fieldtype"],
     ["dimensions", "cartspher", "basicstag"],
     [n for i in 1:3 for n in ("x$(i)min", "x$(i)max", "nx$i", "x$(i)periodic")],
     [n for i in 1:3 for n in ("mx$(i)min", "mx$(i)max", "mx$(i)stp")],
@@ -49,7 +49,7 @@ const FOLDERS = ("input_dir", "output_dir")
 
 const INTEGERS = Set(filter(NAMES) do n
     occursin(r"^(nproc\d|nx\d|x\dperiodic|size3|single_crystal.*|fossilfabric|\w+mod)$", n) ||
-    n in ("Tinit", "Tstp", "Tend", "OutputStep", "dimensions", "cartspher", "basicstag")
+    n in ("Tinit", "Tstp", "Tend", "OutputStep", "fieldtype", "dimensions", "cartspher", "basicstag")
 end)
 
 #--------------------------------------------------------------------------------------------

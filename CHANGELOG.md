@@ -34,7 +34,7 @@ Release of [`ECOMAN2.0-geodynamics`](https://github.com/mfaccenda/ECOMAN2.0-geod
 
 ## Optimised version of ECOMAN3.0-geodynamics.Beta - 2026-12-24
 
-Same physics and output files. The input files of `D_REX_S` and `D_REX_M` have one new line, `drexlpoinitmod`. Before the corrections and the new initial orientations listed below, the elastic tensors differ from those of the Beta version by < 2e-4 (relative).
+Same physics and output files. The input files of `D_REX_S` and `D_REX_M` have one new line, `drexlpoinitmod`, and those of `D_REX_M` also `fieldtype`. Before the corrections and the new initial orientations listed below, the elastic tensors differ from those of the Beta version by < 2e-4 (relative).
 
 Corrections (2026-12-25) in `D_REX_M`:
    - `tensor_calc.f90`: the Reuss average of aggregates with an isotropic minor phase (garnet, MgO) uses the compliance of that phase, not its stiffness. Changes rocktypes 2, 4 and 5 when Xol < 100% and fractvoigt < 100%
@@ -108,6 +108,12 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
       - Fd is computed at each node of the upper mantle from the flow laws of dry olivine (diffusion and dislocation creep, Hirth and Kohlstedt, 2003, with the activation energies and volumes in Becker, 2006), with the strain rate, T and P of the model and the grain size `grainsize` (default 5 mm). Below 410 km Fd = 1
       - the fields are saved in single precision and compressed with gzip. The HDF5 library uncompresses them when `D_REX_M` reads the files
    - `loadsave.f90` (2026-12-26): time-dependent models (`Tinit` < `Tend`). The flow of each `vtp` file is used from the time of the previous file to its own time (second value of the attribute `Time`), and the first file for the interval given by the first value of `Time`. Before, with `Tstp` > 1 the intervals of the backward run were zero or negative, and with `Tstp` = 1 they were always the first value of `Time`. The time saved in the `Cijkl` files is that of the `vtp` file (before, one interval later)
+   - `timeinterp.f90` (new, 2026-12-27): time-dependent models (`Tinit` < `Tend`), interpolation in time of velocity, temperature, pressure and Fd between the `vtp` files. Before, the fields of a file were constant during its interval
+      - it is selected with the new input variable `fieldtype`, in the line after `timemax`: 1 instantaneous fields, cubic polynomial through 4 files (two before and two after the current time); 2 averaged fields, parabola from 3 files whose mean over the interval is the field of the file. It has no effect on steady-state models (`Tinit` = `Tend`), whose results have not changed
+      - the interval of a file is the difference between its time and that of the previous file. For the first file it is the first value of `Time`, and with `fieldtype` = 1 its field is constant during this interval
+      - each file has at least 4 advection cycles, and the timestep is short enough for all the files used in the interval. Each file is read once in the backward run and once in the forward run; the 4 or 3 files needed are kept in memory in single precision
+      - 2D convection model of 60 Myr, compared with a run with a file every 0.1 Myr: with a file every 1 Myr the rms error of the upper mantle fabric is 0.4% of its anisotropy, instead of 0.7% (averaged fields) and 13% (instantaneous fields). With a file every 2 Myr it is 1.1%, instead of 2.4% and 21%
+      - all the input files of the repository are updated. `fieldtype` = 2 in the 3D sinking slab cookbooks, whose fields are averages
    - `loadsave.f90` (2026-12-26): values of Fd < 0 or > 1 in the `vtp` files give one warning with the number of nodes, not a line for each node. Differences < 1e-6 are ignored: they are rounding errors of the interpolation, and gave log files of up to 190 MB
 
 - `VIZTOMO` (2026-12-26): results equal to those of the previous version except for rounding errors and for the corrections listed below, and independent of the number of threads. The files of the global cookbook are computed 57 times faster, those of the other cookbooks 15 to 57 times (4 threads, GNU compiler); memory 10 to 40% less. Most of the gain is in the maximum Vp and dVs: without them the files are computed 1.3 to 4 times faster

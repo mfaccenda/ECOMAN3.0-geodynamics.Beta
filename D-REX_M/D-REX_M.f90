@@ -45,6 +45,7 @@
    PROGRAM DREX_M
 
    USE comvar
+   USE timeinterp
    USE omp_lib
    !M3E!!!!!!!!!!!!!!
    use class_DistGrid
@@ -116,7 +117,7 @@
    DO t = Tinit , Tend , Tstep 
 
 !!! Load file with velocity,P,T,Fd fields
-   CALL load(2,t,input_dir)
+   CALL load_time(t,input_dir)
 
 !!! Assign rocktype at first cycle 
    IF(1==0 .AND. ncyc == 0) THEN
@@ -152,6 +153,7 @@
    ncyc2 = ncyc2 + 1 !Update number of cycles since last output file  
 
    ndt = ndt + 1
+   CALL set_fields(ndt)
    IF(ncyc1 == 1 .AND. Tinit .NE. Tend) timesum = timesum - dt0 !Start of the time interval of this input file
    timesum = timesum + dt
    IF(ndt == numdt .AND. Tinit == Tend) timesum = timemax
@@ -342,6 +344,7 @@
    SUBROUTINE backwardadvectionmain(input_dir)
 
    USE comvar
+   USE timeinterp
    USE omp_lib
 
    IMPLICIT NONE
@@ -389,7 +392,7 @@
    wtime1 = MPI_Wtime()
 
 !!! Load file with velocity components
-   CALL load(2,t,input_dir)
+   CALL load_time(t,input_dir)
 
    IF(Tinit == Tend) THEN
       timeback = timesum + timemax
@@ -410,6 +413,7 @@
    ncyc2 = ncyc2 + 1 !Update number of cycles since the start of the backward run                       
 
    ndt = ndt + 1
+   CALL set_fields(numdt-ndt+1)
    timeback = timeback - dt
 
    if ( rankMPI .eq. 1 ) then
