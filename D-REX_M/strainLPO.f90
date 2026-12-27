@@ -90,7 +90,9 @@
 !!! Compute fabric for both phases for upper mantle aggregates   
    lpo = texmod == 0 .AND. fsemod == 0 .AND. rocktype(m) /= 3
 
-!!! Accumulate small strain increments
+!!! Small strain increments (up to dsmax = 1% in this cycle): add them to those of the previous cycles. The fabric, that
+!!! takes most of the computing time, is updated only when their sum reaches dsmax (see strain_accumulate below)
+!!! Larger increments: apply first those of the previous cycles, then divide this cycle in steps of dsmax
    IF(lpo .AND. accumulate) THEN
       IF(dt*epsnot(tid) <= dsmax) THEN
          CALL strain_accumulate
@@ -246,29 +248,39 @@
       END SUBROUTINE fluid_rotation
 
       !!! Add the strain increment of this cycle to those not yet applied to the fabric
+      !!!    acL   = sum of the velocity gradients multiplied by the time (only the part of dislocation creep)
+      !!!    acstr = sum of the strain increments
+      !!!    acrot = product of the rotations due to the other creep mechanisms (quaternion)
       SUBROUTINE strain_accumulate
 
       DOUBLE PRECISION :: ds
       REAL(wk) :: p(1,4),r(1,4)
       DOUBLE PRECISION :: r1(1,3,3)
 
+      !Step 1: deform the FSE. This is done at every cycle
       fse0 = Fij(:,:,m)
       CALL fse_step(ll,dt,fse0,fse)
 
+      !Step 2: rotation of the crystals due to the creep mechanisms other than dislocation creep
       irot = 0
       IF(fractdisl < 1d0) CALL fluid_rotation(dt*(1d0-fractdisl),irot)
 
       IF(irot == 2) THEN
 
+         !FSE too big: reset the fabric
          CALL fab_reset(m)
 
       ELSE
 
+         !Step 3: if the sum would exceed dsmax with this cycle, update the fabric with the previous increments
          ds = dt*fractdisl*epsnot(tid)
          IF(acstr(m) > 0d0 .AND. acstr(m)+ds > dsmax) CALL strain_flush(m)
+
+         !Step 4: add the increment of this cycle
          acL(:,:,m) = acL(:,:,m) + ll*dt*fractdisl
          acstr(m) = acstr(m) + ds
 
+         !Step 5: add the rotation of step 2
          IF(irot == 1) THEN
             r1(1,:,:) = Q
             CALL acs2quat(1,r1,p)
@@ -322,12 +334,15 @@
    rot = ANY(acrot(2:4,m) /= 0d0)
    IF((acstr(m) <= 0d0 .AND. .NOT. rot) .OR. rocktype(m) > 5 .OR. rocktype(m) == 3) RETURN
 
+!!! Step 1: total strain of the accumulated increments (largest eigenvalue of its symmetric part), and total rotation
    a = acL(:,:,m)
    ee = 0.5d0*(a+TRANSPOSE(a))
    CALL DSYEVQ3(ee,ev,va)
    ds = MAXVAL(ABS(va))
    p(1,:) = REAL(acrot(:,m),wk)
 
+!!! Step 2: update the fabric of the main phase (ip = 1) and of the minor phase (ip = 2, only in the upper mantle) with
+!!! one step of D-Rex, then rotate the crystals
    DO ip = 1, 2
 
       IF(ip == 2 .AND. (rocktype(m) /= 1 .OR. Xol(1) >= 1d0)) EXIT
@@ -349,6 +364,7 @@
 
    END DO
 
+!!! Step 3: start a new sum
    acL(:,:,m) = 0d0 ; acstr(m) = 0d0 ; acrot(:,m) = (/ 1d0,0d0,0d0,0d0 /)
 
    END SUBROUTINE strain_flush

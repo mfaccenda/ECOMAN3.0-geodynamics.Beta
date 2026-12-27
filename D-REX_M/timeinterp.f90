@@ -47,9 +47,9 @@
 !!! in time of velocity, temperature, pressure and fraction of dislocation !!!
 !!! creep between the vtp files.                                           !!!
 !!!                                                                        !!!
-!!! The interval of a file goes from the time of the previous file to its  !!!
-!!! own time. For the first file it is the first value of the attribute    !!!
-!!! Time. During the interval of file n the fields are                     !!!
+!!! INTERVAL OF A FILE: from the time of the previous file to its own time.!!!
+!!! For the first file it is the first value of the attribute Time. During !!!
+!!! the interval of file n the fields are                                  !!!
 !!!                                                                        !!!
 !!! fieldtype = 1, instantaneous fields at the time of the files: cubic    !!!
 !!!    polynomial through files n-2, n-1, n, n+1                           !!!
@@ -61,21 +61,44 @@
 !!! At the ends of the run the files that do not exist are left out, and   !!!
 !!! the degree of the polynomial is lower. With fieldtype = 1 the field of !!!
 !!! the first file is constant during its interval                         !!!
+!!!                                                                        !!!
+!!! CYCLES: the interval is divided in cycles with the same timestep dt,   !!!
+!!! and the fields are constant during a cycle. They are the mean of the   !!!
+!!! polynomial over the cycle. Example with averaged fields: the velocity  !!!
+!!! of a node is 2, 4 and 6 cm/yr in files n-1, n and n+1. The parabola    !!!
+!!! goes from 3 cm/yr (start of the interval of file n) to 5 cm/yr (end),  !!!
+!!! and 4 cycles use 3.25, 3.75, 4.25 and 4.75 cm/yr. With only one cycle  !!!
+!!! the velocity would be 4 cm/yr, as without interpolation                !!!
+!!!                                                                        !!!
+!!! ORDER OF THE CALLS:                                                    !!!
+!!! 1) time_intervals (once, from init0): read the time and the velocity   !!!
+!!!    of all the files, find the interval and the number of cycles of     !!!
+!!!    each file, print the change of the velocity between the files       !!!
+!!! 2) load_time (for each file, backward and forward run): read the files !!!
+!!!    needed during the interval of file n that are not in memory yet     !!!
+!!! 3) set_fields (for each cycle): fields used during the cycle           !!!
+!!! 4) set_fields_end (only for the output): fields at the end of the      !!!
+!!!    interval, i.e., at the time of file n                               !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    MODULE timeinterp
 
    USE comvar, ONLY : Tinit,Tstep,Tend,fieldtype,dt,dt0,timesum,numdt,ncycmax, &
-                      ptmod,fractdislmod,nodenum,yinyang,Ui,Tk,Pa,Fd
-   USE fegrid, ONLY : feactive,fenr,fenh,fev,fetk,fepa,fefd
+                      ptmod,fractdislmod,dimensions,cartspher,yinyang,nodenum, &
+                      nx1,nx2,nx3,X1,X2,X3,Ui,Tk,Pa,Fd,                        &
+                      mx1min,mx1max,mx2min,mx2max,mx3min,mx3max
+   USE fegrid, ONLY : feactive,fenr,fenh,fer,fev,fetk,fepa,fefd
 
    IMPLICIT NONE
 
    PRIVATE
-   PUBLIC :: time_intervals,load_time,set_fields
+   PUBLIC :: time_intervals,load_time,set_fields,set_fields_end
 
    INTEGER, PARAMETER :: mincyc = 4
    ! minimum number of cycles for each file, needed to follow the change of the fields during its interval
+
+   DOUBLE PRECISION, PARAMETER :: maxchange = 20d0
+   ! warning if the velocity changes more than this between two files (%)
 
    INTEGER :: nfiles,n
    ! number of vtp files, and present file (1 = Tinit, 2 = Tinit + Tstep, etc.)
@@ -88,7 +111,7 @@
 
    INTEGER :: nmem
    INTEGER, DIMENSION(4) :: filemem = 0
-   ! number of files kept in memory, and which files they are
+   ! number of files kept in memory (4 for the cubic polynomial, 3 for the parabola), and which files they are
 
    REAL(4), DIMENSION(:,:), ALLOCATABLE :: vmem,tmem,pmem,fmem
    ! velocity, temperature, pressure, fraction of dislocation creep of the files in memory (nodes,nmem)
@@ -105,8 +128,10 @@
    CHARACTER (len=*), INTENT(IN) :: input_dir
 
    INTEGER :: i
-   DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: fdt
+   DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: fdt,change
+   REAL(4), DIMENSION(:,:), ALLOCATABLE :: vold
 
+!!! Steady-state flow: only one file, the timestep and the number of cycles are computed in loadsave.f90
    IF(Tinit == Tend) THEN
       CALL load(0,Tinit,input_dir)
       ncycmax = numdt + 1 !add 1 cycle to save initial setup
@@ -116,26 +141,137 @@
    IF(MOD(Tend-Tinit,Tstep) /= 0) CALL stop_run('Tend - Tinit must be a multiple of Tstp')
 
    nfiles = (Tend-Tinit)/Tstep + 1
-   ALLOCATE(ftime(nfiles),finterval(nfiles),fcycles(nfiles),fdt(nfiles))
+   ALLOCATE(ftime(nfiles),finterval(nfiles),fcycles(nfiles),fdt(nfiles),change(nfiles))
+   change = 0d0
 
+!!! Step 1: read the time and the velocity of all the files
    DO i = 1, nfiles
+
+      !load gives the two values of the attribute Time (dt0 and timesum), the velocity, and the longest advection
+      !timestep dt with which no aggregate moves more than half a cell
       CALL load(0,Tinit+(i-1)*Tstep,input_dir)
+
+      !Interval: difference between the times of two files. For the first file, the first value of Time
       ftime(i) = timesum
       finterval(i) = dt0
       IF(i > 1) finterval(i) = ftime(i) - ftime(i-1)
       fdt(i) = dt
       IF(.NOT. finterval(i) > 0d0) CALL stop_run('Time interval of a vtp file not positive: check the attribute Time')
+
+      !Change of the velocity from the previous file (only one MPI process, because all of them load the same file)
+      IF(rank() == 0) CALL velocity_change(i == 1,vold,change(i))
+
    END DO
 
+!!! Step 2: number of cycles of each file
    ncycmax = 1 !1 cycle to save initial setup
    DO i = 1, nfiles
-      !Timestep short enough for all the files used in this interval
+      !During this interval the velocity comes from 3 or 4 files: take the shortest of their timesteps
       dt = MINVAL(fdt(MAX(1,i-3+fieldtype):MIN(nfiles,i+1)))
+      !Cycles needed to cover the interval with this timestep, at least mincyc
       fcycles(i) = MAX(mincyc,CEILING(finterval(i)/dt*(1d0-1d-12)))
       ncycmax = ncycmax + fcycles(i)
    END DO
 
+!!! Step 3: print the change of the velocity, that tells if the files are frequent enough
+   IF(rank() == 0) THEN
+      write(*,'(a)') ' CHANGE OF THE VELOCITY BETWEEN CONSECUTIVE VTP FILES (rms, in the region of the aggregates)'
+      write(*,*)
+      DO i = 2, nfiles
+         write(*,'(a,i6,a,i6,a,f8.1,a)',advance='no') '    files ',Tinit+(i-2)*Tstep,' - ',Tinit+(i-1)*Tstep,' :',change(i),' %'
+         IF(change(i) > maxchange) write(*,'(a)',advance='no') '   <-- large change'
+         write(*,*)
+      END DO
+      write(*,*)
+      IF(MAXVAL(change) > maxchange) THEN
+         write(*,'(a,i0,a)') ' WARNING: the velocity changes more than ',NINT(maxchange),'% between some of the files. The'// &
+                             ' interpolation in time can be inaccurate.'
+         write(*,'(a)')      ' Save the fields of the geodynamic model more often, if possible when the velocity has changed by'// &
+                             ' about 10%'
+         write(*,*)
+      END IF
+   END IF
+
    END SUBROUTINE time_intervals
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! subroutine VELOCITY_CHANGE, change of the velocity from the previous   !!!
+!!! file: 100*SQRT( SUM(|V - Vold|^2)/SUM(|V|^2) ), where the sums are     !!!
+!!! over the nodes in the region of the aggregates                         !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE velocity_change(first,vold,change)
+
+   LOGICAL, INTENT(IN) :: first
+   ! .TRUE. for the first file: only save its velocity
+
+   REAL(4), DIMENSION(:,:), ALLOCATABLE, INTENT(INOUT) :: vold
+   ! velocity of the previous file (3,nodes) in m/s
+
+   DOUBLE PRECISION, INTENT(OUT) :: change
+
+   INTEGER :: i1,i2,i3,yy,k
+   DOUBLE PRECISION :: v(3),d2,v2
+
+   change = 0d0
+   d2 = 0d0
+   v2 = 0d0
+
+   IF(feactive) THEN
+
+!!! Finite element grid: the velocity is already in m/s (cartesian components)
+      IF(first) THEN ; ALLOCATE(vold(3,fenr*fenh)) ; vold = 0e0 ; END IF
+
+      !$omp parallel do schedule(static) private(i2,k,v) reduction(+:d2,v2)
+      DO i1 = 1, fenh ; DO i2 = 1, fenr
+         !Radii of the aggregates, plus one element
+         IF(fer(MIN(fenr,i2+1)) < mx2min .OR. fer(MAX(1,i2-1)) > mx2max) CYCLE
+         k = i2 + (i1-1)*fenr
+         v = fev(:,i2,i1)
+         d2 = d2 + SUM((v-vold(:,k))**2)
+         v2 = v2 + SUM(v**2)
+         vold(:,k) = REAL(v,4)
+      END DO ; END DO
+      !$omp end parallel do
+
+   ELSE
+
+!!! Regular grids
+      IF(first) THEN ; ALLOCATE(vold(3,yinyang*nodenum)) ; vold = 0e0 ; END IF
+
+      !$omp parallel do schedule(static) private(i1,i2,yy,k,v) reduction(+:d2,v2)
+      DO i3 = 1, nx3 ; DO i2 = 1, nx2 ; DO i1 = 1, nx1 ; DO yy = 1, yinyang
+
+         !Only the nodes in the region of the Lagrangian grid, plus one cell. With the Yin-Yang grids the aggregates
+         !are at all the longitudes and colatitudes
+         IF(X2(MIN(nx2,i2+1)) < mx2min .OR. X2(MAX(1,i2-1)) > mx2max) CYCLE
+         IF(yinyang == 1) THEN
+            IF(X1(MIN(nx1,i1+1)) < mx1min .OR. X1(MAX(1,i1-1)) > mx1max) CYCLE
+            IF(dimensions == 3) THEN
+               IF(X3(MIN(nx3,i3+1)) < mx3min .OR. X3(MAX(1,i3-1)) > mx3max) CYCLE
+            END IF
+         END IF
+
+         !Velocity in m/s: in polar and spherical coordinates the components along longitude and colatitude are in rad/s
+         v = Ui(yy,:,i1,i2,i3)
+         IF(cartspher == 2) THEN
+            v(1) = v(1)*X2(i2)
+            IF(dimensions == 3) THEN ; v(1) = v(1)*SIN(X3(i3)) ; v(3) = v(3)*X2(i2) ; END IF
+         END IF
+
+         k = yy + yinyang*((i1-1) + nx1*((i2-1) + nx2*(i3-1)))
+         d2 = d2 + SUM((v-vold(:,k))**2)
+         v2 = v2 + SUM(v**2)
+         vold(:,k) = REAL(v,4)
+
+      END DO ; END DO ; END DO ; END DO
+      !$omp end parallel do
+
+   END IF
+
+   IF(.NOT. first .AND. v2 > 0d0) change = 100d0*SQRT(d2/v2)
+
+   END SUBROUTINE velocity_change
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! subroutine LOAD_TIME, load file t and those needed to interpolate      !!!
@@ -151,12 +287,15 @@
 
    IF(Tinit == Tend) THEN
 
+!!! Steady-state flow: only one file, nothing to interpolate
       CALL load(2,t,input_dir)
 
    ELSE
 
+!!! Step 1: position of file t in the list of the files
       n = (t-Tinit)/Tstep + 1
 
+!!! Step 2: the first time, allocate the memory for the files (ns nodes, nv components of the velocity)
       IF(feactive) THEN ; ns = fenr*fenh ; ELSE ; ns = nodenum*yinyang ; END IF
       nv = 3*ns
 
@@ -167,16 +306,21 @@
          IF(fractdislmod > 0) THEN ; ALLOCATE(fmem(ns,nmem)) ; fmem = 0e0 ; END IF
       END IF
 
+!!! Step 3: files needed during the interval of file n, without those that do not exist:
+!!! from n-2 (fieldtype = 1) or n-1 (fieldtype = 2) to n+1
       i1 = MAX(1,n-3+fieldtype)
       i2 = MIN(nfiles,n+1)
 
+!!! Step 4: load those that are not in memory yet. Going from a file to the next one (or to the previous one in the
+!!! backward run) only one new file is needed
       DO i = i1, i2
 
          IF(ANY(filemem(1:nmem) == i)) CYCLE
 
+         !The fields of the file are loaded in the arrays used by the rest of the code (Ui,Tk,Pa,Fd or fev,fetk,fepa,fefd)
          CALL load(2,Tinit+(i-1)*Tstep,input_dir)
 
-         !Replace a file that is not needed anymore
+         !Find a file in memory that is not needed anymore, and replace it
          DO k = 1, nmem
             IF(filemem(k) < i1 .OR. filemem(k) > i2) EXIT
          END DO
@@ -196,6 +340,7 @@
 
       END DO
 
+!!! Step 5: time, interval, number of cycles and timestep of file n, computed in time_intervals
       timesum = ftime(n)
       dt0 = finterval(n)
       numdt = fcycles(n)
@@ -203,6 +348,7 @@
 
    END IF
 
+!!! Print the timestep, and start the list of the cycles of this file in cycle.txt
    IF(rank() == 0) THEN
 
       IF(Tinit < Tend) THEN
@@ -231,21 +377,56 @@
 
    INTEGER, INTENT(IN) :: k
 
+   !Steady-state flow: the fields are always those of the file
+   IF(Tinit == Tend) RETURN
+
+   !Cycle k covers the part of the interval from (k-1)/numdt to k/numdt, where 0 is the start of the interval and 1 the end
+   CALL mix_files(DBLE(k-1)/numdt,DBLE(k)/numdt)
+
+   END SUBROUTINE set_fields
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! subroutine SET_FIELDS_END, fields at the end of the interval of the    !!!
+!!! present file, i.e., at the time of the output. The elastic tensors     !!!
+!!! need the temperature and the pressure at this time, and not their mean !!!
+!!! over the last cycle                                                    !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE set_fields_end
+
+   IF(Tinit == Tend) RETURN
+
+   CALL mix_files(1d0,1d0)
+
+   END SUBROUTINE set_fields_end
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! subroutine MIX_FILES, mean of the fields over the part from a to b of  !!!
+!!! the interval of file n (0 = start, 1 = end). If a = b, fields at that  !!!
+!!! time. It is a weighted sum of the files in memory, with the same       !!!
+!!! weights for all the nodes                                              !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE mix_files(a,b)
+
+   DOUBLE PRECISION, INTENT(IN) :: a,b
+
    INTEGER :: i,nv,ns
    DOUBLE PRECISION :: w(4),wmem(4)
    DOUBLE PRECISION, PARAMETER :: big = HUGE(1d0)
 
-   IF(Tinit == Tend) RETURN
+!!! Step 1: weights of files n-2, n-1, n, n+1 (their sum is 1)
+   IF(fieldtype == 1) CALL weights_cubic(a,b,w)
+   IF(fieldtype == 2) CALL weights_parabola(a,b,w)
 
-   IF(fieldtype == 1) CALL weights_cubic(DBLE(k-1)/numdt,DBLE(k)/numdt,w)
-   IF(fieldtype == 2) CALL weights_parabola(DBLE(k-1)/numdt,DBLE(k)/numdt,w)
-
-   !Same order as the files in memory
+!!! Step 2: put them in the same order as the files in memory
    wmem = 0d0
    DO i = 1, nmem
       IF(filemem(i) >= n-2 .AND. filemem(i) <= n+1) wmem(i) = w(filemem(i)-n+3)
    END DO
 
+!!! Step 3: weighted sum of the files, saved in the arrays used by the rest of the code. A polynomial can go beyond the
+!!! values of the files: temperature and pressure must remain >= 0, the fraction of dislocation creep between 0 and 1
    IF(feactive) THEN
       ns = fenr*fenh ; nv = 3*ns
       CALL mix4(nv,wmem,vmem,-big,big,fev)
@@ -260,14 +441,13 @@
       IF(fractdislmod > 0) CALL mix8(ns,wmem,fmem,0d0,1d0,Fd)
    END IF
 
-   END SUBROUTINE set_fields
+   END SUBROUTINE mix_files
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! Weights of files n-2, n-1, n, n+1: mean over the part from a to b of   !!!
-!!! the interval of file n (0 = start, 1 = end)                            !!!
+!!! subroutine WEIGHTS_CUBIC, instantaneous fields: weights of files n-2,  !!!
+!!! n-1, n, n+1 for the mean from a to b of the cubic polynomial that goes !!!
+!!! through the 4 files (Lagrange polynomials)                             !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   !Instantaneous fields: polynomial through the files (Lagrange)
 
    SUBROUTINE weights_cubic(a,b,w)
 
@@ -280,16 +460,19 @@
    DOUBLE PRECISION, PARAMETER :: wg(3) = (/ 5d0,8d0,5d0 /)/18d0
    ! Gauss points, exact for a cubic polynomial
 
+!!! Step 1: files that can be used, from i1 to i2 (1 = n-2, 2 = n-1, 3 = n, 4 = n+1)
    i1 = MAX(1,4-n)          !first file: Tinit
    i2 = MIN(4,nfiles-n+3)   !last file: Tend
    IF(n == 1) i2 = 3        !interval before Tinit: field of Tinit, without extrapolation
 
-   !Position of the files in the interval of file n
+!!! Step 2: time of these files, scaled so that the interval of file n goes from 0 (time of file n-1) to 1 (time of file n)
    xf = 0d0
    DO i = i1, i2
       xf(i) = 1d0 + (ftime(n+i-3)-ftime(n))/finterval(n)
    END DO
 
+!!! Step 3: at the time x, the weight of file i is the Lagrange polynomial l, that is 1 at the time of file i and 0 at the
+!!! time of the other files. Its mean from a to b is computed with 3 Gauss points
    w = 0d0
    DO g = 1, 3
       x = 0.5d0*(a+b) + 0.5d0*(b-a)*xg(g)
@@ -304,8 +487,16 @@
 
    END SUBROUTINE weights_cubic
 
-   !Averaged fields: parabola with mean equal to file n. The values at the start and at the end of the interval are
-   !the means of the two closest files (weighted if their intervals are different)
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! subroutine WEIGHTS_PARABOLA, averaged fields: weights of files n-2     !!!
+!!! (always 0), n-1, n, n+1 for the mean from a to b of the parabola       !!!
+!!!                                                                        !!!
+!!!    f(x) = fs + x*(fe-fs) + x*(1-x)*(6*fn - 3*(fs+fe))                  !!!
+!!!                                                                        !!!
+!!! where x goes from 0 to 1 during the interval, fs and fe are the values !!!
+!!! at its start and end, and fn is the field of file n. The mean of f     !!!
+!!! from 0 to 1 is fn                                                      !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    SUBROUTINE weights_parabola(a,b,w)
 
@@ -314,26 +505,31 @@
 
    DOUBLE PRECISION, DIMENSION(4) :: ws,we,wn
    DOUBLE PRECISION :: h
+   ! fs, fe and fn as weights of the 4 files ; weight of file n
 
    wn = (/ 0d0,0d0,1d0,0d0 /)
    ws = wn
    we = wn
 
+!!! Step 1: value at the start of the interval, between the averages of files n-1 and n. It is their mean if the two
+!!! intervals are equal, otherwise it is closer to the file with the shortest interval
    IF(n > 1) THEN
       h = finterval(n-1)/(finterval(n-1)+finterval(n))
       ws = (/ 0d0,1d0-h,h,0d0 /)
    END IF
 
+!!! Step 2: value at the end of the interval, between the averages of files n and n+1. File n+1 has the same value at the
+!!! start of its interval, and so the fields are continuous
    IF(n < nfiles) THEN
       h = finterval(n+1)/(finterval(n)+finterval(n+1))
       we = (/ 0d0,0d0,h,1d0-h /)
    END IF
 
-   !First and last interval: straight line
+!!! Step 3: first and last file, where one of the two values is not known: straight line with mean fn
    IF(n == 1) ws = 2d0*wn - we
    IF(n == nfiles) we = 2d0*wn - ws
 
-   !Mean from a to b of ws + x*(we-ws) + x*(1-x)*(6*wn - 3*(ws+we))
+!!! Step 4: mean of f(x) from a to b. The mean of x is (a+b)/2 and the mean of x^2 is (a^2+a*b+b^2)/3
    w = ws + 0.5d0*(a+b)*(we-ws) + (0.5d0*(a+b) - (a*a+a*b+b*b)/3d0)*(6d0*wn - 3d0*(ws+we))
 
    END SUBROUTINE weights_parabola

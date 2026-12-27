@@ -437,6 +437,68 @@
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! subroutine MIDPOINT, middle of the path of an aggregate during a       !!!
+!!! cycle. The velocity gradient changes along the path: its value at the  !!!
+!!! middle is a much better mean than the value at the start, and it needs !!!
+!!! only one more interpolation of the velocity (2nd order Runge-Kutta)    !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE midpoint(X1s,X2s,X3s,yy,dtc,X1m,X2m,X3m)
+
+   USE comvar
+
+   IMPLICIT NONE
+
+   DOUBLE PRECISION, INTENT(IN) :: X1s,X2s,X3s,dtc
+   ! position at the start of the cycle, duration of the cycle (> 0)
+
+   DOUBLE PRECISION, INTENT(OUT) :: X1m,X2m,X3m
+   ! position at the middle of the cycle
+
+   INTEGER, INTENT(IN) :: yy
+   ! grid of the aggregate (1 = Yin, 2 = Yang)
+
+   INTEGER :: i1,i2,i3
+   DOUBLE PRECISION :: U1s,U2s,U3s
+
+   !Step 1: velocity at the start of the cycle
+   CALL upperleft(X1s,X2s,X3s,i1,i2,i3)
+   CALL velocitycalc(X1s,X2s,X3s,U1s,U2s,U3s,i1,i2,i3,yy)
+
+   !Step 2: move the point with this velocity for half of the cycle
+   X1m = X1s + 0.5d0*dtc*U1s
+   X2m = X2s + 0.5d0*dtc*U2s
+   X3m = X3s + 0.5d0*dtc*U3s
+
+   !Step 3: if the point is out of the domain, enter from the other side (periodic boundary) or stay on the boundary
+   IF(x2periodic > 0) THEN
+      IF(X2m < x2min) X2m = x2max + X2m - x2min
+      IF(X2m > x2max) X2m = x2min + X2m - x2max
+   ELSE
+      X2m = MIN(x2max,MAX(x2min,X2m))
+   END IF
+
+   !The Yin and Yang grids overlap, and an aggregate changes grid before it reaches the last cell: during half of a cycle it
+   !is always inside its grid
+   IF(yinyang == 2) RETURN
+
+   IF(x1periodic > 0) THEN
+      IF(X1m < x1min) X1m = x1max + X1m - x1min
+      IF(X1m > x1max) X1m = x1min + X1m - x1max
+   ELSE
+      X1m = MIN(x1max,MAX(x1min,X1m))
+   END IF
+
+   IF(x3periodic > 0) THEN
+      IF(X3m < x3min) X3m = x3max + X3m - x3min
+      IF(X3m > x3max) X3m = x3min + X3m - x3max
+   ELSE
+      X3m = MIN(x3max,MAX(x3min,X3m))
+   END IF
+
+   END SUBROUTINE midpoint
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! subroutine PATHLINE - Calculation of tracers pathlines                 !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
@@ -681,7 +743,7 @@
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE disldiff(m,i1,i2,i3,fractdisl)
+   SUBROUTINE disldiff(m,X1s,X2s,X3s,i1,i2,i3,fractdisl)
 
    USE comvar
    USE fegrid
@@ -689,14 +751,15 @@
 
    IMPLICIT NONE
   
-   DOUBLE PRECISION fractdisl,y1,y2,y3,y4,y5,y6,y7,y8 
+   DOUBLE PRECISION X1s,X2s,X3s,fractdisl,y1,y2,y3,y4,y5,y6,y7,y8 
+   ! X1s,X2s,X3s: point where the fraction is computed, in the cell i1,i2,i3
    INTEGER m,i1,i2,i3,yy
 
    yy = mYY(m)
 
    IF(feactive) THEN
 
-   CALL fe_scalar(fefd,mx1(m),mx2(m),mx3(m),yy,fractdisl)
+   CALL fe_scalar(fefd,X1s,X2s,X3s,yy,fractdisl)
 
    ELSE
 
@@ -705,7 +768,7 @@
    y5 = Fd(yy,i1,i2+1,i3) ;     y6 = Fd(yy,i1+1,i2+1,i3)
    y7 = Fd(yy,i1+1,i2+1,i3+1) ; y8 = Fd(yy,i1,i2+1,i3+1)
 
-   CALL interp(mx1(m),mx2(m),mx3(m),i1,i2,i3,y1,y2,y3,y4,y5,y6,y7,y8,fractdisl)
+   CALL interp(X1s,X2s,X3s,i1,i2,i3,y1,y2,y3,y4,y5,y6,y7,y8,fractdisl)
 
    END IF
  

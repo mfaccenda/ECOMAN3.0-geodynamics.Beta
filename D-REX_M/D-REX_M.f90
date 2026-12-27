@@ -153,7 +153,10 @@
    ncyc2 = ncyc2 + 1 !Update number of cycles since last output file  
 
    ndt = ndt + 1
+
+!!! Velocity, temperature, pressure and Fd fields during this cycle (mean over the cycle, see timeinterp.f90)
    CALL set_fields(ndt)
+
    IF(ncyc1 == 1 .AND. Tinit .NE. Tend) timesum = timesum - dt0 !Start of the time interval of this input file
    timesum = timesum + dt
    IF(ndt == numdt .AND. Tinit == Tend) timesum = timemax
@@ -213,6 +216,9 @@
 
 !!! Set fossil fabric after forward advection
       IF(((Tinit .NE. Tend .AND. t == Tend) .OR. timesum == timemax) .AND. fossilfabric == 2) CALL set_fossil_fabric
+
+!!! Temperature and pressure at the time of the output, needed by the elastic tensors
+      CALL set_fields_end
 
       CALL stifftenzsave_mpi(t,output_dir,ncyc2)
 
@@ -356,7 +362,8 @@
    CHARACTER (500) :: input_dir
    INTEGER :: m,ncyc,ncyc1,ncyc2,t,ndt !! loop counters
    INTEGER :: tid,i1,i2,i3,numstrainmax,numstrainmax_sum
-   DOUBLE PRECISION :: wtime0,wtime1,wtime2,timeback,fractdisl
+   DOUBLE PRECISION :: wtime0,wtime1,wtime2,timeback,fractdisl,x1m,x2m,x3m
+   ! x1m,x2m,x3m: middle of the path of an aggregate during the cycle
    !M3E!!!!!!!!!!!!!!!!!!!!!
    integer :: rankMPI,errMPI
    !M3E!!!!!!!!!!!!!!!!!!!!!
@@ -413,7 +420,11 @@
    ncyc2 = ncyc2 + 1 !Update number of cycles since the start of the backward run                       
 
    ndt = ndt + 1
+
+!!! Velocity, temperature, pressure and Fd fields during this cycle, the same as in the forward run. The backward run
+!!! starts from the last cycle of the file
    CALL set_fields(numdt-ndt+1)
+
    timeback = timeback - dt
 
    if ( rankMPI .eq. 1 ) then
@@ -484,7 +495,7 @@
    !$omp parallel do & 
    !$omp schedule(dynamic,16) &
    !$omp shared(mx1,mx2,mx123,mrtYY,X1,X2,Ui,Fd,Fij,e,l,epsnot,rocktype,rho,fractdislrock,max_strain) &
-   !$omp private(tid,m,i1,i2,fractdisl) &    
+   !$omp private(tid,m,i1,i2,x1m,x2m,fractdisl) &    
    !$omp firstprivate(marknum,dt,size,size3,alt,lambda,Xol,Mob,chi,tau,stressexp,strainmax,ncyc) &
    !$omp firstprivate(fsemod,fractdislmod,uppermantlemod,x1min,x2min,x1max,x2max,nx1,nx2)
    DO m = 1 , marknum
@@ -493,27 +504,32 @@
 
       IF((uppermantlemod == 0 .AND. rocktype(m) < 10) .OR. (uppermantlemod > 0 .AND. rocktype(m) == 1)) THEN
 
-!!! Find nearest upper left node
+!!! Step 1: middle of the path of the aggregate during this cycle. After the backward advection the aggregate is at the
+!!! start of the cycle, and here dt < 0
 
-         CALL upperleft2D(mx1(m),mx2(m),i1,i2)   
+         CALL midpoint2D(mx1(m),mx2(m),-dt,x1m,x2m)
 
-!!! Velocity gradient tensor from the velocity at the nodes of the cell
+!!! Step 2: cell that contains the mid-point (its upper left node)
+
+         CALL upperleft2D(x1m,x2m,i1,i2)
+
+!!! Step 3: velocity gradient tensor at the mid-point, from the velocity at the nodes of the cell
 
          tid =  OMP_GET_THREAD_NUM()*tpad + 1
 
-         CALL gradientcalc2D(tid,mx1(m),mx2(m),i1,i2)
+         CALL gradientcalc2D(tid,x1m,x2m,i1,i2)
          IF(epsnot(tid) == 0) THEN
              write(*,'(a,i10,2f10.3)') ' No strain rate for marker ',m,mx1(m),mx2(m)
              GOTO 50
          END IF
 
-!!! Interpolate fraction of deformation accomodated by dislocation creep/anisotropic phase
+!!! Step 4: fraction of deformation accomodated by dislocation creep/anisotropic phase at the mid-point
 
          fractdisl = 1d0
          !Scaling factor for deformation accommodated by dislocation creep
-         IF(fractdislmod > 0) CALL disldiff2D(m,i1,i2,fractdisl)
+         IF(fractdislmod > 0) CALL disldiff2D(m,x1m,x2m,i1,i2,fractdisl)
 
-!!! Update cumulative disl. creep strain and check if higher than threshold strain max
+!!! Step 5: update cumulative disl. creep strain and check if higher than threshold strain max
       
          max_strain(m) = max_strain(m) - dt*epsnot(tid)*fractdisl
          IF(max_strain(m) >= strainmax) THEN
@@ -564,7 +580,7 @@
    !$omp parallel do & 
    !$omp schedule(dynamic,16) &
    !$omp shared(mx1,mx2,mx3,mx123,mrtYY,mYY,X1,X2,X3,Ui,Fd,epsnot,rocktype,max_strain) &
-   !$omp private(tid,m,i1,i2,i3,fractdisl) &    
+   !$omp private(tid,m,i1,i2,i3,x1m,x2m,x3m,fractdisl) &    
    !$omp firstprivate(marknum,dt,strainmax,ncyc) &
    !$omp firstprivate(fsemod,fractdislmod,uppermantlemod,x1min,x2min,x3min,x1max,x2max,x3max,nx1,nx2,nx3)
    DO m = 1 , marknum
@@ -573,27 +589,32 @@
 
       IF((uppermantlemod == 0 .AND. rocktype(m) < 10) .OR. (uppermantlemod > 0 .AND. rocktype(m) == 1)) THEN
 
-!!! Find nearest upper left node
+!!! Step 1: middle of the path of the aggregate during this cycle. After the backward advection the aggregate is at the
+!!! start of the cycle, and here dt < 0
 
-         CALL upperleft(mx1(m),mx2(m),mx3(m),i1,i2,i3)
+         CALL midpoint(mx1(m),mx2(m),mx3(m),mYY(m),-dt,x1m,x2m,x3m)
 
-!!! Velocity gradient tensor from the velocity at the nodes of the cell
+!!! Step 2: cell that contains the mid-point (its upper left node)
+
+         CALL upperleft(x1m,x2m,x3m,i1,i2,i3)
+
+!!! Step 3: velocity gradient tensor at the mid-point, from the velocity at the nodes of the cell
 
          tid =  OMP_GET_THREAD_NUM()*tpad + 1
 
-         CALL gradientcalc(tid,mx1(m),mx2(m),mx3(m),i1,i2,i3,mYY(m))
+         CALL gradientcalc(tid,x1m,x2m,x3m,i1,i2,i3,mYY(m))
          IF(epsnot(tid) == 0) THEN
              write(*,'(a,i10,3f10.3)') ' No strain rate for marker ',m,mx1(m),mx2(m),mx3(m)
              GOTO 60
          END IF
 
-!!! Interpolate fraction of deformation accomodated by dislocation creep/anisotropic phase
+!!! Step 4: fraction of deformation accomodated by dislocation creep/anisotropic phase at the mid-point
 
          fractdisl = 1d0
          !Scaling factor for deformation accommodated by dislocation creep
-         IF(fractdislmod > 0) CALL disldiff(m,i1,i2,i3,fractdisl)
+         IF(fractdislmod > 0) CALL disldiff(m,x1m,x2m,x3m,i1,i2,i3,fractdisl)
 
-!!! Update cumulative disl. creep strain and check if higher than threshold strain max
+!!! Step 5: update cumulative disl. creep strain and check if higher than threshold strain max
       
          max_strain(m) = max_strain(m) - dt*epsnot(tid)*fractdisl
 
@@ -684,6 +705,10 @@
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! Advect forward in time and compute LPO of aggregates
+!!!
+!!! One cycle of the forward run. The fields are constant during the cycle (see set_fields in timeinterp.f90). For each
+!!! aggregate, the velocity gradient and the fraction of dislocation creep are computed at the middle of its path, and
+!!! are used to deform the FSE and the fabric for the whole cycle. The path is the one saved during the backward run
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    SUBROUTINE forwardLPOadvection2D(ncyc)
@@ -698,7 +723,8 @@
    !M3E!!!!!!!!!!!!
 
    INTEGER :: i1,i2,m,tid,ncyc,rocktype_old
-   DOUBLE PRECISION :: wtime,fractdisl
+   DOUBLE PRECISION :: wtime,fractdisl,x1m,x2m
+   ! x1m,x2m: middle of the path of an aggregate during the cycle
    !M3E!!!!!!!!!!!!!!!!!!!!!
    integer :: errMPI,rankMPI
    !M3E!!!!!!!!!!!!!!!!!!!!!
@@ -716,7 +742,7 @@
    !$omp schedule(dynamic,16) &
    !$omp shared(mx1,mx2,mx123,mrtYY,X1,X2,Ui,Fd,Fij,e,l,epsnot) &
    !$omp shared(rocktype,rho,fractdislrock) &
-   !$omp private(tid,m,i1,i2,fractdisl,rocktype_old) &    
+   !$omp private(tid,m,i1,i2,x1m,x2m,fractdisl,rocktype_old) &    
    !$omp firstprivate(marknum,dt,size,size3,alt,lambda,Xol,Mob,chi,tau,stressexp,ncyc) &
    !$omp firstprivate(fsemod,fabrictransformmod,fractdislmod,uppermantlemod,x1min,x2min,x1max,x2max,nx1,nx2)
    DO m = 1 , marknum
@@ -725,39 +751,44 @@
 
       IF((uppermantlemod == 0 .AND. rocktype(m) < 10) .OR. (uppermantlemod > 0 .AND. rocktype(m) == 1)) THEN
 
-!!! Find nearest upper left node
+!!! Step 1: middle of the path of the aggregate during this cycle
 
-         CALL upperleft2D(mx1(m),mx2(m),i1,i2)   
+         CALL midpoint2D(mx1(m),mx2(m),dt,x1m,x2m)
 
-!!! Velocity gradient tensor from the velocity at the nodes of the cell
+!!! Step 2: cell that contains the mid-point (its upper left node)
+
+         CALL upperleft2D(x1m,x2m,i1,i2)
+
+!!! Step 3: velocity gradient tensor at the mid-point, from the velocity at the nodes of the cell
 
          tid =  OMP_GET_THREAD_NUM()*tpad + 1
 
-         CALL gradientcalc2D(tid,mx1(m),mx2(m),i1,i2)
+         CALL gradientcalc2D(tid,x1m,x2m,i1,i2)
          IF(epsnot(tid) == 0) THEN
              write(*,'(a,i10,2f10.3)') ' No strain rate for marker ',m,mx1(m),mx2(m)
              GOTO 50
          END IF
 
-!!! Interpolate fraction of deformation accomodated by dislocation creep/anisotropic phase
+!!! Step 4: fraction of deformation accomodated by dislocation creep/anisotropic phase at the mid-point
 
          fractdisl = 1d0
          !Scaling factor for deformation accommodated by dislocation creep
-         IF(fractdislmod > 0) CALL disldiff2D(m,i1,i2,fractdisl)
+         IF(fractdislmod > 0) CALL disldiff2D(m,x1m,x2m,i1,i2,fractdisl)
 
-!!! Calculation of the LPO/FSE
+!!! Step 5: deform the FSE and the fabric with this velocity gradient, constant during the cycle
       
          CALL strain(tid,m,fractdisl)
 
 50    END IF
 
-      !Apply the accumulated strain increments before a change of rocktype
+!!! Step 6: small strain increments are accumulated and not yet applied to the fabric. If the rocktype changes at the end
+!!! of this cycle, apply them now with the present rocktype
       IF(INT(mrtYY(m,ncyc+1,1)) /= rocktype(m)) CALL strain_flush(m)
 
-      !New position for next timestep
+!!! Step 7: position and rocktype at the end of the cycle, saved during the backward run
       CALL next_position(m,ncyc)
       rocktype(m) = INT(mrtYY(m,ncyc+1,1))
-      !Reset fabric
+!!! Step 8: reset the fabric if the aggregate has changed phase
       IF(fabrictransformmod == 2 .AND. mrtYY(m,ncyc,1) .NE. mrtYY(m,ncyc+1,1)) CALL resetfabric(m)
 
    END DO
@@ -777,6 +808,10 @@
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! Advect forward in time and compute LPO of aggregates
+!!!
+!!! One cycle of the forward run. The fields are constant during the cycle (see set_fields in timeinterp.f90). For each
+!!! aggregate, the velocity gradient and the fraction of dislocation creep are computed at the middle of its path, and
+!!! are used to deform the FSE and the fabric for the whole cycle. The path is the one saved during the backward run
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    SUBROUTINE forwardLPOadvection3D(ncyc)
@@ -791,7 +826,8 @@
    !M3E!!!!!!!!!!!!
 
    INTEGER :: i1,i2,i3,m,tid,ncyc,rocktype_old
-   DOUBLE PRECISION :: wtime,fractdisl
+   DOUBLE PRECISION :: wtime,fractdisl,x1m,x2m,x3m
+   ! x1m,x2m,x3m: middle of the path of an aggregate during the cycle
    !M3E!!!!!!!!!!!!!!!!!!!!!
    integer :: errMPI,rankMPI
    !M3E!!!!!!!!!!!!!!!!!!!!!
@@ -809,7 +845,7 @@
    !$omp schedule(dynamic,16) &
    !$omp shared(mx1,mx2,mx3,mx123,mrtYY,mYY,X1,X2,X3,Ui,Fd,Fij,e,l,epsnot) &
    !$omp shared(rocktype,rho,fractdislrock) &
-   !$omp private(tid,m,i1,i2,i3,fractdisl,rocktype_old) &    
+   !$omp private(tid,m,i1,i2,i3,x1m,x2m,x3m,fractdisl,rocktype_old) &    
    !$omp firstprivate(marknum,timesum,dt,size,size3,alt,lambda,Xol,Mob,chi,tau,stressexp,ncyc) &
    !$omp firstprivate(fsemod,fabrictransformmod,fractdislmod,uppermantlemod,x1min,x2min,x3min,x1max,x2max,x3max,nx1,nx2,nx3)
    DO m = 1 , marknum
@@ -818,40 +854,45 @@
 
       IF((uppermantlemod == 0 .AND. rocktype(m) < 10) .OR. (uppermantlemod > 0 .AND. rocktype(m) == 1)) THEN
 
-!!! Find nearest upper left node
+!!! Step 1: middle of the path of the aggregate during this cycle
 
-         CALL upperleft(mx1(m),mx2(m),mx3(m),i1,i2,i3)
+         CALL midpoint(mx1(m),mx2(m),mx3(m),mYY(m),dt,x1m,x2m,x3m)
 
-!!! Velocity gradient tensor from the velocity at the nodes of the cell
+!!! Step 2: cell that contains the mid-point (its upper left node)
+
+         CALL upperleft(x1m,x2m,x3m,i1,i2,i3)
+
+!!! Step 3: velocity gradient tensor at the mid-point, from the velocity at the nodes of the cell
 
          tid =  OMP_GET_THREAD_NUM()*tpad + 1
 
-         CALL gradientcalc(tid,mx1(m),mx2(m),mx3(m),i1,i2,i3,mYY(m))
+         CALL gradientcalc(tid,x1m,x2m,x3m,i1,i2,i3,mYY(m))
          IF(epsnot(tid) == 0) THEN
              write(*,'(a,i10,3f10.3)') ' No strain rate for marker ',m,mx1(m),mx2(m),mx3(m)
              GOTO 50
          END IF
 
-!!! Interpolate fraction of deformation accomodated by dislocation creep/anisotropic phase
+!!! Step 4: fraction of deformation accomodated by dislocation creep/anisotropic phase at the mid-point
 
          fractdisl = 1d0
          !Scaling factor for deformation accommodated by dislocation creep
-         IF(fractdislmod > 0) CALL disldiff(m,i1,i2,i3,fractdisl)
+         IF(fractdislmod > 0) CALL disldiff(m,x1m,x2m,x3m,i1,i2,i3,fractdisl)
 
-!!! Calculation of the LPO/FSE
+!!! Step 5: deform the FSE and the fabric with this velocity gradient, constant during the cycle
 
          CALL strain(tid,m,fractdisl)
 
 50    END IF
 
-      !Apply the accumulated strain increments before a change of rocktype
+!!! Step 6: small strain increments are accumulated and not yet applied to the fabric. If the rocktype changes at the end
+!!! of this cycle, apply them now with the present rocktype
       IF(INT(mrtYY(m,ncyc+1,1)) /= rocktype(m)) CALL strain_flush(m)
 
-      !New position for next timestep
+!!! Step 7: position and rocktype at the end of the cycle, saved during the backward run
       CALL next_position(m,ncyc)
       IF(yinyang == 2) mYY(m) = INT(mrtYY(m,ncyc+1,2))
       rocktype(m) = INT(mrtYY(m,ncyc+1,1))
-      !Reset fabric
+!!! Step 8: reset the fabric if the aggregate has changed phase
       IF(fabrictransformmod == 2 .AND. mrtYY(m,ncyc,1) .NE. mrtYY(m,ncyc+1,1)) CALL resetfabric(m)
 
    END DO

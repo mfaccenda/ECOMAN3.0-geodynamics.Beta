@@ -371,6 +371,53 @@
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! subroutine MIDPOINT2D, middle of the path of an aggregate during a     !!!
+!!! cycle. The velocity gradient changes along the path: its value at the  !!!
+!!! middle is a much better mean than the value at the start, and it needs !!!
+!!! only one more interpolation of the velocity (2nd order Runge-Kutta)    !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE midpoint2D(X1s,X2s,dtc,X1m,X2m)
+
+   USE comvar
+
+   IMPLICIT NONE
+
+   DOUBLE PRECISION, INTENT(IN) :: X1s,X2s,dtc
+   ! position at the start of the cycle, duration of the cycle (> 0)
+
+   DOUBLE PRECISION, INTENT(OUT) :: X1m,X2m
+   ! position at the middle of the cycle
+
+   INTEGER :: i1,i2
+   DOUBLE PRECISION :: U1s,U2s
+
+   !Step 1: velocity at the start of the cycle
+   CALL upperleft2D(X1s,X2s,i1,i2)
+   CALL velocitycalc2D(X1s,X2s,U1s,U2s,i1,i2)
+
+   !Step 2: move the point with this velocity for half of the cycle
+   X1m = X1s + 0.5d0*dtc*U1s
+   X2m = X2s + 0.5d0*dtc*U2s
+
+   !Step 3: if the point is out of the domain, enter from the other side (periodic boundary) or stay on the boundary
+   IF(x1periodic > 0) THEN
+      IF(X1m < x1min) X1m = x1max + X1m - x1min
+      IF(X1m > x1max) X1m = x1min + X1m - x1max
+   ELSE
+      X1m = MIN(x1max,MAX(x1min,X1m))
+   END IF
+
+   IF(x2periodic > 0) THEN
+      IF(X2m < x2min) X2m = x2max + X2m - x2min
+      IF(X2m > x2max) X2m = x2min + X2m - x2max
+   ELSE
+      X2m = MIN(x2max,MAX(x2min,X2m))
+   END IF
+
+   END SUBROUTINE midpoint2D
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! subroutine PATHLINE - Calculation of tracers pathlines                 !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
@@ -535,22 +582,22 @@
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE disldiff2D(m,i1,i2,fractdisl)
+   SUBROUTINE disldiff2D(m,X1s,X2s,i1,i2,fractdisl)
 
    USE comvar
    USE omp_lib
 
    IMPLICIT NONE
   
-   DOUBLE PRECISION fractdisl,y1,y2,y3,y4
+   DOUBLE PRECISION X1s,X2s,fractdisl,y1,y2,y3,y4
+   ! X1s,X2s: point where the fraction is computed, in the cell i1,i2
    INTEGER m,i1,i2
 
-   
    !!! Fraction of dislocation creep
    y1 = Fd(1,i1  ,i2,1) ;     y2 = Fd(1,i1  ,i2+1,1)
    y3 = Fd(1,i1+1,i2,1) ;     y4 = Fd(1,i1+1,i2+1,1)
 
-   CALL interp2D(mx1(m),mx2(m),i1,i2,y1,y2,y3,y4,fractdisl)
+   CALL interp2D(X1s,X2s,i1,i2,y1,y2,y3,y4,fractdisl)
  
    !Scaling factor for deformation accommodated by anisotropic phase
    fractdisl = fractdisl * fractdislrock(rocktype(m))
