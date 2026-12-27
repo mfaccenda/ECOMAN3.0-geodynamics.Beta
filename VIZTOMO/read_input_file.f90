@@ -197,6 +197,7 @@
       if(tomomod > 0) then
          write(*,"(a,i1)"),' tomomod :         ',tomomod
          write(*,"(a,i0)"),' tomolmax :        ',tomolmax
+         write(*,"(a,i0,3a)"),' tomosv :          ',tomosv,' (',trim(velname(tomosv)),')'
          write(*,"(a,100f7.1)"),' tomodep (km) : ',tomodep(1:tomondep)
          if(tomomod == 2) write(*,"(a,a)"),' tomofile :        ',trim(tomofile)
          if(tomomod == 2) write(*,"(8a)"),' tomovs, tomoxi, tomoazi, tomophi : ',trim(tomovs),', ',trim(tomoxi),', ',trim(tomoazi),', ',trim(tomophi)
@@ -247,7 +248,9 @@
       SELECT CASE(TRIM(name))
          CASE('tomomod')  ; READ(val,*,IOSTAT=ier1) tomomod
          CASE('tomolmax') ; READ(val,*,IOSTAT=ier1) tomolmax
-         CASE('tomosv')   ; READ(val,*,IOSTAT=ier1) tomosv
+         CASE('tomosv')
+            READ(val,*,IOSTAT=ier1) tomosv
+            IF(tomosv < 1 .OR. tomosv > 3) ier1 = 1
          CASE('tomofile') ; tomofile = val
          CASE('tomovs')   ; tomovs = val
          CASE('tomoxi')   ; tomoxi = val
@@ -269,6 +272,7 @@
       END SELECT
       IF(ier1 /= 0) THEN
          write(*,"(2a)") ' ERROR : wrong line in the input file: ',TRIM(str)
+         IF(TRIM(name) == 'tomosv') write(*,"(a)") ' tomosv must be 1, 2 or 3'
          IF(TRIM(name) == 'tomodep') write(*,"(a)") ' The depths (km) must be increasing'
          stop
       END IF

@@ -155,6 +155,9 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
    - options 1 and 2 do not change. Option 1 uses the isotropic part of the whole elastic tensor, so it differs from option 5 when the tensor is anisotropic
    - nodes that are not sufficiently deformed (`ln_fse < ln_fse_min`) are isotropic, as for `radialmod`
 
+- `VIZTOMO` (2026-12-27): `tomosv` = 3 for the comparison with tomography models of Vsh. `dVs` in the `tomo` files is the anomaly of Vsv (1), of their Voigt average (2) or of Vsh (3)
+   - `tomoxi` given as Vsh is compared only with `tomosv` = 1, because it needs the absolute Vsv in `tomovs`
+
 Corrections (2026-12-26) in `D_REX_M`, included in the new calculation of the velocity gradient:
    - 2D models: the velocity gradient was wrong in the cells next to the non-periodic boundaries, because the derivatives normal to the boundary were 0 at the boundary nodes
    - 2D models in polar coordinates with ODFTEX: the condition of incompressibility was applied to the derivatives along Phi and R of the Cartesian components, which have different units

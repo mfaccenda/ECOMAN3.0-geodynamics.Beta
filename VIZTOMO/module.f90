@@ -67,7 +67,8 @@
 !!! Comparison with tomography models
 
    INTEGER :: tomomod !! 0 = no, 1 = filter the model, 2 = filter and compare with tomofile
-   INTEGER :: tomolmax,tomondep,tomosv !! maximum harmonic degree, number of depths, tomovs is 1 = Vsv or 2 = Voigt average Vs
+   INTEGER :: tomolmax,tomondep,tomosv !! maximum harmonic degree, number of depths, tomovs is 1 = Vsv, 2 = Voigt average Vs or 3 = Vsh
+   CHARACTER(16), PARAMETER :: velname(3) = (/'Vsv             ','Voigt average Vs','Vsh             '/) !! names of tomosv
    DOUBLE PRECISION :: tomodep(100) !! depths (km)
    CHARACTER(500) :: tomofile
    CHARACTER(200) :: tomovs,tomoxi,tomoazi,tomophi !! names of the variables in tomofile
