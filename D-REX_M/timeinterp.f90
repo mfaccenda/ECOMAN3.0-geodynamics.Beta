@@ -112,9 +112,9 @@
    DOUBLE PRECISION, PARAMETER :: maxchange = 20d0
    ! warning if the velocity changes more than this between two files (%)
 
-   DOUBLE PRECISION, PARAMETER :: maxmem = 1.5d0, minmem = 5d8
-   ! the parts of the run are as long as possible, but with less than maxmem times the memory of the division that needs the
-   ! minimum, or with less than minmem (bytes) for each computer
+   DOUBLE PRECISION, PARAMETER :: maxmem = 1.5d0, minmem = 5d8, memfrac = 0.25d0
+   ! the parts of the run are as long as possible, but for each computer they need less than the largest of: minmem (bytes);
+   ! memfrac times the available memory; maxmem times the memory of the division that needs the minimum
 
 !!! Files (1 = Tinit, 2 = Tinit + Tstep, etc.)
 
@@ -272,7 +272,7 @@
 !!! nf = nfiles and there is only one output, the run is not divided. All the MPI processes must use the same value
    mlim = needed(1)
    DO i = 2, nfiles ; mlim = MIN(mlim,needed(i)) ; END DO
-   mlim = MAX(maxmem*mlim,minmem)
+   mlim = MAX(maxmem*mlim,minmem,memfrac*ram_free())
    DO nf = nfiles, 2, -1
       IF(needed(nf) <= mlim) EXIT
    END DO
@@ -397,6 +397,68 @@
    IF(statvfs('/dev/shm'//C_NULL_CHAR,buf) == 0) shm_free = DBLE(buf(2))*DBLE(buf(5))
 
    END FUNCTION shm_free
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! function RAM_FREE, memory (bytes) available on this computer. If a     !!!
+!!! queue system (PBS, Slurm) or a container limits the memory of the job  !!!
+!!! with the control groups of Linux, the result is not larger than this   !!!
+!!! limit. It is 0 if the memory is not known (e.g., macOS)                !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   DOUBLE PRECISION FUNCTION ram_free()
+
+   CHARACTER (len=1000) :: line,path
+   CHARACTER (len=30) :: root,fname
+   DOUBLE PRECISION :: x
+   INTEGER :: iu,ju,ios,i
+
+   ram_free = 0d0
+
+   !Step 1: available memory, in kB
+   OPEN(NEWUNIT=iu,FILE='/proc/meminfo',STATUS='old',ACTION='read',IOSTAT=ios)
+   IF(ios /= 0) RETURN
+   DO
+      READ(iu,'(a)',IOSTAT=ios) line
+      IF(ios /= 0) EXIT
+      IF(line(1:13) == 'MemAvailable:') THEN
+         READ(line(14:),*,IOSTAT=ios) x
+         IF(ios == 0) ram_free = x*1024d0
+         EXIT
+      END IF
+   END DO
+   CLOSE(iu)
+
+   !Step 2: limits of the control group of this process and of those that contain it. Lines of /proc/self/cgroup:
+   !0::path (version 2) or number:memory:path (version 1)
+   OPEN(NEWUNIT=iu,FILE='/proc/self/cgroup',STATUS='old',ACTION='read',IOSTAT=ios)
+   IF(ios /= 0) RETURN
+   DO
+      READ(iu,'(a)',IOSTAT=ios) line
+      IF(ios /= 0) EXIT
+      IF(line(1:3) == '0::') THEN
+         root = '/sys/fs/cgroup' ; fname = '/memory.max' ; path = line(4:)
+      ELSE IF(INDEX(line,':memory:') > 0) THEN
+         root = '/sys/fs/cgroup/memory' ; fname = '/memory.limit_in_bytes' ; path = line(INDEX(line,':memory:')+8:)
+      ELSE
+         CYCLE
+      END IF
+      DO
+         i = INDEX(path,'/',BACK=.TRUE.)
+         IF(i == LEN_TRIM(path) .AND. i > 0) path(i:) = ' '
+         OPEN(NEWUNIT=ju,FILE=TRIM(root)//TRIM(path)//TRIM(fname),STATUS='old',ACTION='read',IOSTAT=ios)
+         IF(ios == 0) THEN
+            !The word max (no limit) is not a number: ios /= 0
+            READ(ju,*,IOSTAT=ios) x
+            IF(ios == 0) ram_free = MIN(ram_free,x)
+            CLOSE(ju)
+         END IF
+         IF(LEN_TRIM(path) == 0) EXIT
+         path(INDEX(path,'/',BACK=.TRUE.):) = ' '
+      END DO
+   END DO
+   CLOSE(iu)
+
+   END FUNCTION ram_free
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! Allocate the memory for nmem files with nc values at each node, and    !!!
