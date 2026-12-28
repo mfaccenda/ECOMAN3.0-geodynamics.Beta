@@ -213,14 +213,14 @@
    ELSE IF(NINT(x(2)) == 1) THEN
       write(*,'(a,f10.3,a)') ' PEAK MEMORY OF THE RUN = ',mmax/1d9,' GB (sum of all the MPI processes)'
    ELSE
-      write(*,'(a,f10.3,a,f10.3,a,i0,a)') ' PEAK MEMORY OF THE RUN = ',mmax/1d9,' GB for each computer (the largest value), ', &
-                                          x(1)/1d9,' GB in total on ',NINT(x(2)),' computers'
+      write(*,'(a,f10.3,a,f10.3,a,i0,a)') ' PEAK MEMORY OF THE RUN = ',mmax/1d9,' GB for each node (the largest value), ', &
+                                          x(1)/1d9,' GB in total on ',NINT(x(2)),' nodes'
    END IF
    write(*,*)
    IF(mmax <= 0d0) RETURN
 
-   write(*,'(a,i0,a)') ' SUGGESTED MEMORY FOR THE JOB: ',n,' GB for each computer'
-   write(*,'(a,i0,a,i0,a)') '    Slurm: --mem=',n,'G     PBS: -l mem=',n*NINT(x(2)),'gb (total of all the computers)'
+   write(*,'(a,i0,a)') ' SUGGESTED MEMORY FOR THE JOB: ',n,' GB for each node'
+   write(*,'(a,i0,a,i0,a)') '    Slurm: --mem=',n,'G     PBS: -l mem=',n*NINT(x(2)),'gb (total of all the nodes)'
    write(*,*)
 
    END SUBROUTINE print_peak_memory
