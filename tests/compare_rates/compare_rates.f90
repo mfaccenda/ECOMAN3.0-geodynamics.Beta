@@ -1,8 +1,11 @@
 ! compares fab_rates with the original deriv() on random orientations, for all rocktypes; then times both
 !
 ! deriv() is in strainLPO_beta.f90: it gives the time derivatives of the direction cosines (da) and of the volume fractions
-! (df) of the crystals. fab_rates() is in D-REX_M/fabric.f90: it gives the derivatives of the quaternions (dq), and the energy
-! of the crystals (rt) and its mean (em). They must be equal, except for the rounding errors
+! (df) of the crystals. fab_rates() is in D-REX_M/fabric.f90: it gives the rotation rates of the crystals due to the slip (w)
+! and their energy (rt). The rotation of the flow is not included, and the crystals smaller than the threshold for grain
+! boundary sliding, which do not rotate and have no energy, are not considered: deriv() does it for each call, in fabric.f90 it
+! is done by fab_step, and here by the subroutine rates, that also gives the derivatives of the quaternions (dq). The two
+! results must be equal, except for the rounding errors
 !
 ! names: a,q,f = direction cosines, quaternions and volume fractions of the main phase ; ae,qe,fe = the same for the minor
 ! phase (enstatite, only with olivine) ; anew = da computed from dq
@@ -53,7 +56,7 @@ program kt
   ew=(/e(1,1,1),e(1,2,2),e(1,3,3),e(1,2,3),e(1,1,3),e(1,1,2)/)/epsnot(1)
   om=(/l(1,3,2)-l(1,2,3),l(1,1,3)-l(1,3,1),l(1,2,1)-l(1,1,2)/)/epsnot(1)/2
   fw=f
-  call fab_rates(rocktype(1),size,ew,om,q,fw,dq,rt,em)
+  call rates(rocktype(1),q,fw,dq,rt,em)
   ! dA from dq by the product rule
   call dacs(q,dq,anew)
   ! largest differences, relative to the largest rate. The rate of the volume is gbm*f*(em-rt), where gbm = phase fraction *
@@ -63,17 +66,44 @@ program kt
   ! the same for the minor phase (index 6 in fab_rates)
   if(rocktype(1)==1) then
    fw=fe
-   call fab_rates(6,size,ew,om,qe,fw,dq,rt,em); call dacs(qe,dq,anew)
+   call rates(6,qe,fw,dq,rt,em); call dacs(qe,dq,anew)
    e1=maxval(abs(anew-dae))/maxval(abs(dae)); e2=maxval(abs(ss(6)%gbm*fe*(em-rt)-dfe))/maxval(abs(dfe))
    write(*,'(a,i2,a,2es10.2)') ' case',r,' minor phase: rel. max error rotation, volume =',e1,e2
   end if
-  ! Step 7: mean time of one call: 200 calls of deriv, 4000 of fab_rates (both phases)
+  ! Step 7: mean time of one call: 200 calls of deriv, 4000 of rates (both phases)
   call system_clock(c0,cr); do it=1,200; call deriv(1,1,df,dfe,f,fe,da,dae,a,ae); end do; call system_clock(c1); t0=dble(c1-c0)/cr/200
   fw=f
-  call system_clock(c0,cr); do it=1,4000; call fab_rates(rocktype(1),size,ew,om,q,fw,dq,rt,em); if(rocktype(1)==1) call fab_rates(6,size,ew,om,qe,fw,dq,rt,em); end do; call system_clock(c1); t1=dble(c1-c0)/cr/4000
+  call system_clock(c0,cr)
+  do it=1,4000
+   call rates(rocktype(1),q,fw,dq,rt,em)
+   if(rocktype(1)==1) call rates(6,qe,fw,dq,rt,em)
+  end do
+  call system_clock(c1); t1=dble(c1-c0)/cr/4000
   write(*,'(a,2f9.2,f8.1)') '      time original, new (us), ratio:',t0*1d6,t1*1d6,t0/t1
  end do
 contains
+ ! rates of phase ip, with grain boundary sliding below the volume chi/size, and mean energy
+ subroutine rates(ip,p,v,d,en,enm)
+  integer :: ip,j
+  real(wk) :: p(size,4),v(size),d(size,4),en(size),enm,vmin,w(size,3),o(3)
+  call fab_rates(ip,size,ew,p,w,en)
+  ! derivative of the quaternions: rotation of the flow (o) and rotation due to the slip (w)
+  o=om/2
+  !$omp simd
+  do j=1,size
+   d(j,1)=-(o(1)-w(j,1))*p(j,2)-(o(2)-w(j,2))*p(j,3)-(o(3)-w(j,3))*p(j,4)
+   d(j,2)= (o(1)-w(j,1))*p(j,1)+(o(2)+w(j,2))*p(j,4)-(o(3)+w(j,3))*p(j,3)
+   d(j,3)= (o(2)-w(j,2))*p(j,1)+(o(3)+w(j,3))*p(j,2)-(o(1)+w(j,1))*p(j,4)
+   d(j,4)= (o(3)-w(j,3))*p(j,1)+(o(1)+w(j,1))*p(j,3)-(o(2)+w(j,2))*p(j,2)
+  end do
+  vmin=chi(min(ip,5))/size; if(ip==6) vmin=chi(1)/size
+  enm=0
+  !$omp simd reduction(+:enm)
+  do j=1,size
+   if(v(j)<vmin) then; d(j,1)=0; d(j,2)=0; d(j,3)=0; d(j,4)=0; en(j)=0; end if
+   enm=enm+v(j)*en(j)
+  end do
+ end subroutine
  ! derivative of the direction cosines, from the quaternions p and their derivatives d: central difference
  subroutine dacs(p,d,r)
   real(wk) :: p(size,4),d(size,4); real(8) :: r(size,3,3),x1(size,3,3),x2(size,3,3)

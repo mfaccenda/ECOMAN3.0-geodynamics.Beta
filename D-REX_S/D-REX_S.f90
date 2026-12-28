@@ -45,16 +45,18 @@
    PROGRAM DREX_S  
 
    USE comvar
-   USE fabstore
+   USE deform
    USE hdf5    
 
    IMPLICIT NONE
+
+   TYPE(aggregate) :: ag ! finite strain tensor and fabric of the aggregate (see D-REX_M/strainLPO.f90)
 
    INTEGER :: i,j,k,m,n,nx(3),ti(1),anisnum,nsave
 
    DOUBLE PRECISION, DIMENSION(3) :: evals,c2
    DOUBLE PRECISION, DIMENSION (3,3) ::LSij,evects,fseacs,acs1,acs2,Rotm,ee,Rotm1,lrot
-   DOUBLE PRECISION :: fractvoigt0,fractdisl,phi1,theta,phi2,a0,w3
+   DOUBLE PRECISION :: fractvoigt0,fractdisl,phi1,theta,phi2,a0,w3,ldt(3,3)
    DOUBLE PRECISION :: pphi1,ttheta,pphi2
    DOUBLE PRECISION, DIMENSION(6,6) :: Voigt,Reuss,Mixed,Cstilwe
    DOUBLE PRECISION, DIMENSION(1000,6,6) :: Cdem
@@ -90,8 +92,9 @@
 !!!!!!!!!!!  LPO  and FSE calculation  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-!!! Constant timestep   
+!!! Constant timestep: strain of 1%
    dt = 1d-2/epsnot(1)
+   ldt = dt*l(1,:,:)
 
    write(*,"(a,f8.2)"),' Timestep = ',dt
    write(*,*)
@@ -109,7 +112,7 @@
 
       IF(strain_max > 0) THEN
 
-         CALL strain(1,1,fractdisl)
+         CALL strain(ag,1,rocktype(1),ldt,fractdisl*ldt,(/ 1d0,fractdisl,0d0 /)*incsize(ldt,maxstrain(ldt)))
 
          max_strain = max_strain + dt*epsnot(1)!*fractdisl
 
@@ -123,10 +126,14 @@
 
       nsave = nsave + 1
 
+!!! Apply the strain increments not yet added to the fabric
+      CALL strain_end(ag,1,rocktype(1))
+      Fij(:,:,1) = ag%fse
+
 !!! Cijkl tensor (using Voigt average)
-      fractvoigt = fractvoigt0 ; CALL tensorscalc(1,mtk0,mpgpa0,Mixed)
-      fractvoigt = 1d0 ; CALL tensorscalc(1,mtk0,mpgpa0,Voigt)
-      fractvoigt = 0d0 ; CALL tensorscalc(1,mtk0,mpgpa0,Reuss)
+      fractvoigt = fractvoigt0 ; CALL tensorscalc(ag,1,mtk0,mpgpa0,Mixed)
+      fractvoigt = 1d0 ; CALL tensorscalc(ag,1,mtk0,mpgpa0,Voigt)
+      fractvoigt = 0d0 ; CALL tensorscalc(ag,1,mtk0,mpgpa0,Reuss)
 
 !!! Percentage of anisotropy and orientation of axis of hexagonal symmetry
       CALL DECSYM(Mixed,rocktype(1),perc_a(nsave),phi_a(nsave,:),1,perc_anis(nsave),perc_hexa(nsave),perc_tetra(nsave),perc_ortho(nsave),perc_mono(nsave),perc_tri(nsave))
@@ -156,7 +163,7 @@
       CALL H5Fcreate_f(fname, H5F_ACC_TRUNC_F, file_id, error)
 
       !Orientations and volume fractions of the crystals
-      CALL savelpo(file_id)
+      CALL savelpo(ag,file_id)
 
       nx(1)=3
       nx(2)=3
@@ -396,7 +403,7 @@
 
    CALL H5Fcreate_f('fossilfabric.h5', H5F_ACC_TRUNC_F, file_id, error)
 
-   CALL savelpo(file_id)
+   CALL savelpo(ag,file_id)
 
    nx(1)=3
    nx(2)=3
@@ -422,15 +429,15 @@
 !!! of the crystals of the main phase and of enstatite                     !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE savelpo(file_id)
+   SUBROUTINE savelpo(ag,file_id)
 
    USE comvar
-   USE fabstore
-   USE odfstore
+   USE deform
    USE hdf5
 
    IMPLICIT NONE
 
+   TYPE(aggregate) :: ag
    INTEGER(HID_T) :: file_id
    INTEGER :: nx(3)
    DOUBLE PRECISION, DIMENSION(:,:,:), ALLOCATABLE :: acsout,acsopx
@@ -439,13 +446,13 @@
    ALLOCATE(acsout(size,3,3),acsopx(size,3,3),odfout(size))
    nx = (/ size,3,3 /)
 
-   IF(texmod == 0) CALL fab_getacs(1,1,acsout,odfout)
-   IF(texmod > 0) CALL odf_getacs(1,lambda(1),acsout,odfout)
+   IF(texmod == 0) CALL fab_getacs(ag%fab,1,acsout,odfout)
+   IF(texmod > 0) CALL odf_getacs(ag%odf,lambda(1),acsout,odfout)
    CALL loadsave_double(0,3,file_id,nx(1:3),H5T_NATIVE_DOUBLE,acsout,'acs',1)
    CALL loadsave_double(0,1,file_id,nx(1:1),H5T_NATIVE_DOUBLE,odfout,'odf',1)
 
    IF(rocktype(1) == 1 .AND. Xol(1) < 1.d0) THEN
-      IF(texmod == 0) CALL fab_getacs(2,1,acsopx,odfout)
+      IF(texmod == 0) CALL fab_getacs(ag%fab,2,acsopx,odfout)
       IF(texmod > 0) CALL odf_ol2opx(acsout,acsopx)
       CALL loadsave_double(0,3,file_id,nx(1:3),H5T_NATIVE_DOUBLE,acsopx,'acs_ens',1)
       CALL loadsave_double(0,1,file_id,nx(1:1),H5T_NATIVE_DOUBLE,odfout,'odf_ens',1)
@@ -482,8 +489,7 @@
    INTEGER(HID_T)  :: file_id, group_id, dataspace_id, dataset_id, attr_id, dcpl,memtype ! Handles
    INTEGER     ::   error  ! Error flag
 
-   ! to fix random distribution
-   INTEGER, ALLOCATABLE :: seed(:)
+   EXTERNAL :: orient_sum
 
    l = 0d0 ; e = 0d0
 
@@ -577,18 +583,18 @@
 
 !!! D-Rex: constants of the slip systems
 
-      CALL init_orientations(drexlpoinitmod,size3,size,acs0)
+      CALL init_orientations(drexlpoinitmod,size3,size,acs0,0,1,orient_sum)
 
-      CALL fab_init(1,size,acs0,.FALSE.)
+      CALL fab_init(size,acs0)
       CALL fab_setup(size,tau,stressexp,lambda,Mob,chi,Xol)
 
    ELSE
 
 !!! ODFTEX: always the evenly spaced set
 
-      CALL init_orientations(1,size3,size,acs0)
+      CALL init_orientations(1,size3,size,acs0,0,1,orient_sum)
 
-      CALL odf_init(1,size,acs0)
+      CALL odf_init(size,acs0)
       rocktype(1) = 1
 
    END IF
@@ -677,6 +683,13 @@
    RETURN
 
    END SUBROUTINE init0
+
+   !!! Sum of the arrays of the MPI processes (see init_orientations in shared_funct/initorient.f90). Here there is only one
+   !!! process, and nothing to add
+   SUBROUTINE orient_sum(k,f)
+   INTEGER :: k
+   DOUBLE PRECISION :: f(k)
+   END SUBROUTINE orient_sum
   
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!!!!!!!!  Rotate tensor parallel to shortes axis of FSE  !!!!!!!!!!!!!!!!!!!!

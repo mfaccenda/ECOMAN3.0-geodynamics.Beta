@@ -6,7 +6,7 @@
 |---|---|
 | `DREXM.jl` | the wrapper |
 | `run_drexm.jl` | example: runs with different values of one parameter |
-| `pbs_julia` | PBS script that runs `run_drexm.jl` inside a job |
+| `pbs_julia`, `slurm_julia` | PBS and Slurm scripts that run `run_drexm.jl` inside a job |
 
 ## 1. Before the first run
 
@@ -46,10 +46,10 @@ changes(p, q)
 ## 3. Run on the computer in use
 
 ```julia
-run_drexm(q; threads = 14)
+run_drexm(q; nproc = 2, threads = 14)
 ```
 
-The number of MPI processes is `nproc1` x `nproc2` x `nproc3` of the input, and `threads` is the number of OpenMP threads of each process. The function waits for the end of the run, and gives an error with the last messages of D-REX_M if the run has stopped before the end.
+`nproc` is the number of MPI processes, and `threads` is the number of OpenMP threads of each process. The function waits for the end of the run, and gives an error with the last messages of D-REX_M if the run has stopped before the end. The processes are started with `mpirun --bind-to none`, so that the threads of each process can use all its cores. To change the launcher, or its options, use the argument `mpirun`.
 
 `<output_dir>` contains the usual `Cijkl*.h5` files and the folder `run`, with the input file used (`drexm_input.dat`) and the messages of D-REX_M (`drexm.log`). If the folder already contains a run, the wrapper stops. To repeat the run in the same folder use `overwrite = true`.
 
@@ -60,7 +60,7 @@ The number of MPI processes is `nproc1` x `nproc2` x `nproc3` of the input, and 
 On the login node, from Julia:
 
 ```julia
-submit_drexm(q; threads = 28, nodes = 1, walltime = "02:00:00", queue = "sm",
+submit_drexm(q; nproc = 2, threads = 28, nodes = 1, walltime = "02:00:00", queue = "sm",
              setup = "module load intel hdf5")
 ```
 
@@ -89,12 +89,14 @@ qsub pbs_julia
 
 The models run one after the other. Julia must be available on the compute nodes.
 
+With Slurm use `slurm_julia` in the same way: `sbatch slurm_julia`. `submit_drexm` works only with PBS.
+
 ## 5. Several values of a parameter
 
 ```julia
 for M in (10, 50, 125)
     q = change(p, "Mob(1)" => M, "output_dir" => "Mob_$M")
-    submit_drexm(q; threads = 28)
+    submit_drexm(q; nproc = 2, threads = 28)
 end
 ```
 

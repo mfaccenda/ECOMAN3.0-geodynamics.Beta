@@ -7,8 +7,8 @@ Julia wrapper of D-REX_M: reads, modifies and writes `drexm_input.dat`, runs `dr
     p = read_input("../../cookbooks/2Dcartesian_convection/drexm_input.dat")
     p["output_dir"] = "my_run"
     p["Mob(1)"] = 50
-    run_drexm(p; threads = 14)         # run here
-    submit_drexm(p; threads = 28)      # or submit a PBS job
+    run_drexm(p; nproc = 2, threads = 14)         # run here
+    submit_drexm(p; nproc = 2, threads = 28)      # or submit a PBS job
 
 See README.md in this folder.
 """
@@ -32,7 +32,7 @@ db(r)     = ["single_crystal_elastic_db($r,$i)" for i in 1:2]
 # If a value is added to the input file, or removed, this list must be changed too, and INTEGERS if it is an
 # integer
 const NAMES = vcat(
-    ["nproc1", "nproc2", "nproc3", "input_dir", "output_dir"],
+    ["input_dir", "output_dir"],
     ["Tinit", "Tstp", "Tend", "OutputStep", "timemax", "fieldtype"],
     ["dimensions", "cartspher", "basicstag"],
     [n for i in 1:3 for n in ("x$(i)min", "x$(i)max", "nx$i", "x$(i)periodic")],
@@ -53,7 +53,7 @@ const FOLDERS = ("input_dir", "output_dir")
 
 # Values that D-REX_M reads as integers. All the others are real numbers
 const INTEGERS = Set(filter(NAMES) do n
-    occursin(r"^(nproc\d|nx\d|x\dperiodic|size3|single_crystal.*|fossilfabric|\w+mod)$", n) ||
+    occursin(r"^(nx\d|x\dperiodic|size3|single_crystal.*|fossilfabric|\w+mod)$", n) ||
     n in ("Tinit", "Tstp", "Tend", "OutputStep", "fieldtype", "dimensions", "cartspher", "basicstag")
 end)
 
@@ -82,12 +82,14 @@ The two folders are `"input_dir"` and `"output_dir"`. The comments of the file a
 """
 function read_input(file::AbstractString)
     # Step 1: the values have no name for D-REX_M, which reads them one after the other. The n-th
-    # line that is not empty and not a comment has the n-th name of the list NAMES
+    # line that is not empty and not a comment has the n-th name of the list NAMES. The first lines of
+    # the files made before 2026-12-28 (nproc1, nproc2, nproc3) are not used any more
     lines = readlines(file)
     row = Dict{String,Int}()
     n = 0
     for (i, line) in enumerate(lines)
         (startswith(line, '#') || isempty(strip(line))) && continue    # as in readfunct.f90
+        n == 0 && occursin(r"^[\s\d]+(#|$)", line) && continue
         n == length(NAMES) && break
         n += 1
         name = NAMES[n]
@@ -195,23 +197,24 @@ Base.show(io::IO, p::Input) = print(io, "Input of D-REX_M (", p["output_dir"], "
 # Runs
 #--------------------------------------------------------------------------------------------
 
-# Number of MPI processes
-nproc(p::Input) = p["nproc1"] * p["nproc2"] * p["nproc3"]
+# Launcher of the MPI processes. Each process must be free to use all its cores, otherwise its threads can run on
+# the same core: --bind-to none for Open MPI, the variable I_MPI_PIN_DOMAIN = omp for Intel MPI, which ignores
+# --bind-to none with a warning
+const MPIRUN = `mpirun --bind-to none`
 
 """
 Prepare a run in `<output_dir>/run`:
 
     drexm_input.dat     input file
-    D-REX_M/            folder where drex_m runs. Each run has its own, so that several runs
-                        can be active at the same time (drex_m writes cycle.txt there)
+    D-REX_M/            folder where drex_m runs. Each run has its own
     DATABASES, D-REX_S  links to the folders of ECOMAN, which drex_m reads as ../DATABASES, etc.
 """
-function prepare(p::Input, root::AbstractString, overwrite::Bool)
+function prepare(p::Input, nproc::Integer, root::AbstractString, overwrite::Bool)
     # Step 1: check the program and the number of processes
     root = abspath(expanduser(root))
     exe = joinpath(root, "D-REX_M", "drex_m")
     isfile(exe) || error("$exe not found: compile D-REX_M with bash_compile")
-    nproc(p) > 0 || error("nproc1, nproc2 and nproc3 must be > 0")
+    nproc > 0 || error("nproc must be > 0")
 
     # Step 2: absolute paths of the two folders, because drex_m will run in another folder. Relative
     # paths of the original input file start from the folder D-REX_M. drex_m reads 500 characters
@@ -249,28 +252,31 @@ function prepare(p::Input, root::AbstractString, overwrite::Bool)
 end
 
 """
-    run_drexm(p; threads, mpirun = `mpirun`, root = DREXM.ROOT, overwrite = false)
+    run_drexm(p; nproc, threads, mpirun = MPIRUN, root = DREXM.ROOT, overwrite = false)
 
-Run D-REX_M with the input `p` and wait until it ends. The number of MPI processes is
-nproc1 x nproc2 x nproc3. Returns the output folder.
+Run D-REX_M with the input `p` and wait until it ends. Returns the output folder.
 
+- `nproc`: number of MPI processes
 - `threads`: OpenMP threads of each MPI process
-- `mpirun`: launcher with its options, for example `` `mpirun -ppn 2` ``
+- `mpirun`: launcher with its options, for example `` `mpirun --bind-to none -ppn 2` ``. The default is
+  `` `mpirun --bind-to none` ``
 - `root`: folder of ECOMAN
 - `overwrite`: allow a run in an output folder that already contains one
 
 The messages of D-REX_M are saved in `<output_dir>/run/drexm.log`.
 """
-function run_drexm(p::Input; threads::Integer, mpirun::Cmd = `mpirun`, root = ROOT, overwrite = false)
+function run_drexm(p::Input; nproc::Integer, threads::Integer, mpirun::Cmd = MPIRUN, root = ROOT,
+                   overwrite = false)
     # Step 1: folder of the run
-    rundir, exe = prepare(p, root, overwrite)
+    rundir, exe = prepare(p, nproc, root, overwrite)
     output_dir, log = dirname(rundir), joinpath(rundir, "drexm.log")
     # Step 2: command. OMP_NUM_THREADS = number of threads of each process
     # The folder is set after the variable: in Julia 1.6 addenv removes it
-    cmd = addenv(`$mpirun -np $(nproc(p)) $exe ../drexm_input.dat`, "OMP_NUM_THREADS" => string(threads))
+    cmd = addenv(`$mpirun -np $nproc $exe ../drexm_input.dat`, "OMP_NUM_THREADS" => string(threads),
+                 "I_MPI_PIN_DOMAIN" => "omp")
     cmd = Cmd(cmd; dir = joinpath(rundir, "D-REX_M"), ignorestatus = true)
     # Step 3: run, with all the messages in the log
-    println("D-REX_M: ", nproc(p), " MPI processes x ", threads, " threads, output in ", output_dir)
+    println("D-REX_M: ", nproc, " MPI processes x ", threads, " threads, output in ", output_dir)
     time = @elapsed open(log, "w") do io
         run(pipeline(cmd; stdout = io, stderr = io))
     end
@@ -296,15 +302,16 @@ function finished(output_dir::AbstractString)
 end
 
 """
-    submit_drexm(p; threads, nodes = 1, walltime = "02:00:00", queue = "", name = "drex_m",
+    submit_drexm(p; nproc, threads, nodes = 1, walltime = "02:00:00", queue = "", name = "drex_m",
                  setup = "", pbs_pro = false, options = String[], submit = true,
-                 mpirun = `mpirun`, root = DREXM.ROOT, overwrite = false)
+                 mpirun = MPIRUN, root = DREXM.ROOT, overwrite = false)
 
 Write the PBS script `<output_dir>/run/drexm.pbs` and submit it with `qsub`. Returns the
 identifier of the job. To be used on the login node.
 
+- `nproc`: total number of MPI processes
 - `threads`: OpenMP threads of each MPI process
-- `nodes`: number of nodes. nproc1 x nproc2 x nproc3 must be a multiple of it
+- `nodes`: number of nodes. `nproc` must be a multiple of it
 - `setup`: commands to run before D-REX_M, for example `"module load intel hdf5"`
 - `pbs_pro`: `false` asks for the resources as in D-REX_M/pbs_drex_m
   (`nodes=1:ppn=2:ncpus=28`), `true` with the syntax of PBS Pro and OpenPBS
@@ -314,21 +321,20 @@ identifier of the job. To be used on the login node.
 
 The other arguments are those of [`run_drexm`](@ref).
 """
-function submit_drexm(p::Input; threads::Integer, nodes::Integer = 1, walltime = "02:00:00",
-                      queue = "", name = "drex_m", setup = "", pbs_pro = false,
-                      options = String[], submit = true, mpirun::Cmd = `mpirun`,
+function submit_drexm(p::Input; nproc::Integer, threads::Integer, nodes::Integer = 1,
+                      walltime = "02:00:00", queue = "", name = "drex_m", setup = "", pbs_pro = false,
+                      options = String[], submit = true, mpirun::Cmd = MPIRUN,
                       root = ROOT, overwrite = false)
     # Step 1: checks, before writing any file
-    np = nproc(p)
-    np % nodes == 0 || error("$np MPI processes cannot be divided equally among $nodes nodes")
+    nproc % nodes == 0 || error("$nproc MPI processes cannot be divided equally among $nodes nodes")
     submit && Sys.which("qsub") === nothing &&
         error("qsub not found. Use the login node, or submit = false to only write the script")
     # Step 2: folder of the run, resources (ppn = processes on each node) and command
-    rundir, exe = prepare(p, root, overwrite)
-    ppn = np ÷ nodes
+    rundir, exe = prepare(p, nproc, root, overwrite)
+    ppn = nproc ÷ nodes
     resources = pbs_pro ? "select=$nodes:ncpus=$(ppn * threads):mpiprocs=$ppn:ompthreads=$threads" :
                           "nodes=$nodes:ppn=$ppn:ncpus=$threads"
-    command = Base.shell_escape_posixly(`$mpirun -np $np $exe ../drexm_input.dat`)
+    command = Base.shell_escape_posixly(`$mpirun -np $nproc $exe ../drexm_input.dat`)
 
     # Step 3: PBS script. The lines with #PBS are the options of the job, the others are the commands
     script = joinpath(rundir, "drexm.pbs")
@@ -344,6 +350,7 @@ function submit_drexm(p::Input; threads::Integer, nodes::Integer = 1, walltime =
         println(io)
         isempty(setup) || println(io, setup, "\n")
         println(io, "export OMP_NUM_THREADS=", threads)
+        println(io, "export I_MPI_PIN_DOMAIN=omp")
         println(io, "cd ", joinpath(rundir, "D-REX_M"))
         println(io, command, " > ../drexm.log 2>&1")
     end

@@ -1,0 +1,19 @@
+#!/bin/bash
+
+# Slurm script of VIZVISC. Submit it from this directory with: sbatch slurm_vizvisc
+# Set the partition, the time and the cores of your cluster. ## disables an option
+
+##SBATCH --partition=sm
+#SBATCH --job-name=vizvisc
+#SBATCH --time=24:00:00
+# one process, cpus-per-task = number of threads
+#SBATCH --nodes=1 --ntasks=1 --cpus-per-task=28
+#SBATCH --mem=50G
+
+# set path of working directory
+cd $SLURM_SUBMIT_DIR
+
+# set number of threads
+export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
+
+ ./vizvisc ../cookbooks/2Dpolar_convection/vizvisc_input.dat

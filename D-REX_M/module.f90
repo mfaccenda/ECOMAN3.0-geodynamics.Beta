@@ -44,18 +44,11 @@
 
    MODULE comvar
 
-   USE fabric_kind, ONLY : wk
-
-   ! MPI proc distribution along axis
-   integer :: nproc1,nproc2,nproc3
-
    !! interval of calculation of the LPO in time      
-   INTEGER :: Tinit, Tstep, Tend, OutputStep, tnum, numdt, nt
+   INTEGER :: Tinit, Tstep, Tend, OutputStep, nt
    INTEGER :: fieldtype ! 1 = instantaneous fields; 2 = averaged fields. See timeinterp.f90
-   INTEGER :: ncyctot,ncycmax !26062024
-   ! time step and file number
-   DOUBLE PRECISION :: dt,timesum,dt0,timemax,pi,deg2rad,strainmax
-   CHARACTER (3) :: dt_to_str
+   ! timestep and time of the output, duration of steady-state flow
+   DOUBLE PRECISION :: dt,timesum,timemax,pi,deg2rad,strainmax
    ! Operating modes
    INTEGER :: texmod,drexlpoinitmod,fsemod,ptmod,fractdislmod,fabrictransformmod,uppermantlemod,eosmod,fossilfabric
 
@@ -65,7 +58,7 @@
    DOUBLE PRECISION :: tkmin,pbmin,tkstp,pbstp
    DOUBLE PRECISION, DIMENSION(:,:,:), ALLOCATABLE :: td_rho,td_vp,td_vs
 
-!!! Eulerian grid points - Velocity field - Temperature - Pressure - Fraction of dislocation creep
+!!! Eulerian grid points (velocity, temperature, etc. are in timeinterp.f90)
 
    INTEGER :: dimensions,cartspher,basicstag,x1periodic,x2periodic,x3periodic,yinyang
    INTEGER :: nx1, nx2, nx3 !! grid size in X1 and X2 direction
@@ -80,12 +73,6 @@
    DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: dX1,dX2,dX3
    ! size of the cells: dX1(i1) = X1(i1+1)-X1(i1)
 
-   DOUBLE PRECISION, DIMENSION(:,:,:,:,:), ALLOCATABLE :: Ui
-   ! velocity vector - U1(x1,x2,x3)=Ui(1,x1,x2,x3)
-
-   DOUBLE PRECISION, DIMENSION(:,:,:,:), ALLOCATABLE :: Tk,Pa,Fd
-   ! temperature, pressure, fraction of dislocation creep
-
 !!! Lagrangian grid - crystal aggregates   
 
    INTEGER :: marknum,marknumtot
@@ -95,25 +82,32 @@
    DOUBLE PRECISION :: mx1minfab,mx1maxfab,mx2minfab,mx2maxfab,mx3minfab,mx3maxfab !! X1-X2-X3 range for setting fossil fabric
 
    DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: mx1,mx2,mx3
-   REAL(4), DIMENSION(:,:,:), ALLOCATABLE :: mx123 !26062024
-   ! trajmode = 1: mx123 contains only the final position. The displacements during each cycle are stored in mdx as
-   !               2 byte integers, in units of x1stp/2^14, etc. ; ipos = present position in the same units
-   ! trajmode = 0: mx123 contains the position at each cycle (always used for yin-yang grids)
-   INTEGER :: trajmode,trajmode0 = 1
-   INTEGER(2), DIMENSION(:,:,:), ALLOCATABLE :: mdx
-   INTEGER(8), DIMENSION(:,:), ALLOCATABLE :: ipos
-   INTEGER(1), DIMENSION(:,:,:), ALLOCATABLE :: mrtYY !26062024
    INTEGER(1), DIMENSION(:), ALLOCATABLE :: mdb !26062024
-   ! X,Y grid points coordinates 
+   ! position, thermodynamic database
 
-   DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: rho,max_strain!,time_max_strain
-   ! density, cumulative maximum strain
+   DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: max_strain
+   ! strain by dislocation creep from the present time to the end of the run
 
    INTEGER, DIMENSION(:), ALLOCATABLE :: rocktype,mYY
-   ! rocktype        
+   ! rocktype (see pathline.f90), grid (1 = Yin, 2 = Yang)
 
    DOUBLE PRECISION, DIMENSION(:,:,:), ALLOCATABLE :: Fij
    ! finite strain tensor - F11(marknum)=Fij(1,1,marknum)
+
+   DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: rho,Tsave,Psave
+   ! density (kg/m^3), temperature (K), pressure (GPa) at the time of the output
+
+   DOUBLE PRECISION, DIMENSION(:,:), ALLOCATABLE :: Xsave
+   ! 21 elastic moduli (GPa) at the time of the output
+
+   ! The arrays above contain the aggregates at the time of the output. State of all the aggregates at the end of the interval of
+   ! each file, except the last one, found by the backward run (see get_state in D-REX_M.f90)
+   REAL(4), DIMENSION(:,:,:), ALLOCATABLE :: filex       ! position and max_strain
+   INTEGER(1), DIMENSION(:,:,:), ALLOCATABLE :: filert   ! rocktype and grid
+
+   ! State at the end of the run: final position
+   DOUBLE PRECISION, DIMENSION(:,:), ALLOCATABLE :: endx
+   INTEGER(1), DIMENSION(:,:), ALLOCATABLE :: endrt
 
 !!! Rock properties
 
@@ -127,33 +121,20 @@
    ! threshold volume fraction for activation of grain boundary sliding
    ! tau = RSS for the slip systems of mineral phases
 
-!!! LPO calculation
-
-   INTEGER, PARAMETER :: tpad = 16
-   ! distance between threads in l,e,epsnot (each thread has its own cache lines)
-
-   DOUBLE PRECISION, DIMENSION(:,:,:), ALLOCATABLE :: l,e
-   ! local velocity gradient tensor and strain rate tensor
-
-   DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: epsnot
-   ! reference strain rate
-
 !!! Dynamic recrystallization
    
    INTEGER :: size3, size ! size = size3^3
    ! number of points in the (metric) Eulerian space
-
-   DOUBLE PRECISION, DIMENSION(3,3,3) :: alt ! \epsilon_{ijk} tensor
-   DOUBLE PRECISION, DIMENSION(3,3) :: del ! \delta_{ij} tensor
-   INTEGER, DIMENSION(3,3) :: ijkl ! tensor of indices to form Cijkl from Sij
-   INTEGER, DIMENSION(6) :: l1,l2 ! tensot of indices to form Sij from Cijkl
 
    ! volume fractions and orientations of the crystals are in modules fabstore (fabric.f90) and odfstore (odfdrx.f90)
 
    DOUBLE PRECISION, DIMENSION(:,:,:),   ALLOCATABLE :: acs0
    !! matrix of direction cosine
 
-!!! Output
+   DOUBLE PRECISION, DIMENSION(:,:,:),   ALLOCATABLE :: fosacs1,fosacs2
+   DOUBLE PRECISION, DIMENSION(:),       ALLOCATABLE :: fosodf1,fosodf2
+   DOUBLE PRECISION, DIMENSION(3,3) :: fosfse
+   ! fossil fabric: orientations and volume fractions of the crystals of the main and minor phase, finite strain tensor
 
 !!! Elastic tensor 
 

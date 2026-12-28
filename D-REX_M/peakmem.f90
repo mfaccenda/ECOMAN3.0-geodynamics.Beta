@@ -60,7 +60,9 @@
 !!! 4) print_peak_memory (once): at the end of the run. If the peak of a   !!!
 !!!    process has increased after call 2, it was during the output        !!!
 !!!                                                                        !!!
-!!! SUGGESTED MEMORY FOR THE JOB: 1.2 times the peak, for each computer.   !!!
+!!! SUGGESTED MEMORY FOR THE JOB: margin times the peak, for each computer.!!!
+!!! It is printed also at the start, from an estimate (see time_memory in  !!!
+!!! timeinterp.f90)                                                        !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    MODULE peakmem
@@ -73,14 +75,17 @@
    DOUBLE PRECISION, PARAMETER :: margin = 1.2d0
    ! suggested memory / peak memory
 
+   DOUBLE PRECISION :: mest = 0d0
+   ! estimated memory of this computer (bytes ; 0 = not known)
+
    DOUBLE PRECISION, PRIVATE :: mpeak = 0d0,mlib = 0d0
    ! peak memory of this computer, memory of the libraries (bytes)
 
    DOUBLE PRECISION, PRIVATE :: top2 = 0d0,own3 = 0d0
    ! peak of this process at call 2, its own memory at call 3 (bytes)
 
-   INTEGER, PRIVATE :: comm,np
-   ! communicator and number of the MPI processes of this computer
+   INTEGER, PRIVATE :: comm,np,nodes = 1
+   ! communicator and number of the MPI processes of this computer ; number of computers
 
    CONTAINS
 
@@ -89,10 +94,14 @@
    include 'mpif.h'
 
    DOUBLE PRECISION :: top,now
-   INTEGER :: errMPI
+   INTEGER :: rnode,errMPI
 
    CALL MPI_COMM_SPLIT_TYPE(MPI_COMM_WORLD,MPI_COMM_TYPE_SHARED,0,MPI_INFO_NULL,comm,errMPI)
    CALL MPI_COMM_SIZE(comm,np,errMPI)
+   CALL MPI_COMM_RANK(comm,rnode,errMPI)
+   nodes = 0
+   IF(rnode == 0) nodes = 1
+   CALL MPI_ALLREDUCE(MPI_IN_PLACE,nodes,1,MPI_INTEGER,MPI_SUM,MPI_COMM_WORLD,errMPI)
    CALL process_memory(top,now,mlib)
 
    END SUBROUTINE start_memory
@@ -185,8 +194,8 @@
 
    include 'mpif.h'
 
-   DOUBLE PRECISION :: x(2),mmax,top,now,shr
-   INTEGER :: rank,rnode,n,errMPI
+   DOUBLE PRECISION :: total,mmax,top,now,shr
+   INTEGER :: rank,rnode,errMPI
 
    CALL process_memory(top,now,shr)
    IF(shmem == 0d0) mlib = shr
@@ -200,29 +209,40 @@
    CALL MPI_COMM_RANK(MPI_COMM_WORLD,rank,errMPI)
    CALL MPI_COMM_RANK(comm,rnode,errMPI)
    CALL MPI_ALLREDUCE(mpeak,mmax,1,MPI_DOUBLE_PRECISION,MPI_MAX,MPI_COMM_WORLD,errMPI)
-   x = 0d0
-   IF(rnode == 0) x = (/ mpeak,1d0 /)
-   CALL MPI_ALLREDUCE(MPI_IN_PLACE,x,2,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,errMPI)
-
-   !Suggested memory: enough for the computer that needs the largest one
-   n = CEILING(margin*mmax/1d9)
+   total = 0d0
+   IF(rnode == 0) total = mpeak
+   CALL MPI_ALLREDUCE(MPI_IN_PLACE,total,1,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,errMPI)
 
    IF(rank /= 0) RETURN
    IF(mmax <= 0d0) THEN
       write(*,'(a)') ' PEAK MEMORY OF THE RUN: not known on this system'
-   ELSE IF(NINT(x(2)) == 1) THEN
+   ELSE IF(nodes == 1) THEN
       write(*,'(a,f10.3,a)') ' PEAK MEMORY OF THE RUN = ',mmax/1d9,' GB (sum of all the MPI processes)'
    ELSE
       write(*,'(a,f10.3,a,f10.3,a,i0,a)') ' PEAK MEMORY OF THE RUN = ',mmax/1d9,' GB for each node (the largest value), ', &
-                                          x(1)/1d9,' GB in total on ',NINT(x(2)),' nodes'
+                                          total/1d9,' GB in total on ',nodes,' nodes'
    END IF
    write(*,*)
    IF(mmax <= 0d0) RETURN
 
-   write(*,'(a,i0,a)') ' SUGGESTED MEMORY FOR THE JOB: ',n,' GB for each node'
-   write(*,'(a,i0,a,i0,a)') '    Slurm: --mem=',n,'G     PBS: -l mem=',n*NINT(x(2)),'gb (total of all the nodes)'
-   write(*,*)
+   CALL print_suggested(MAX(mmax,mest))
 
    END SUBROUTINE print_peak_memory
+
+   !Suggested memory for the job, if each computer needs mem bytes
+   SUBROUTINE print_suggested(mem)
+
+   DOUBLE PRECISION, INTENT(IN) :: mem
+
+   INTEGER :: n
+
+   IF(mem <= 0d0) RETURN
+   n = CEILING(margin*mem/1d9)
+
+   write(*,'(a,i0,a)') ' SUGGESTED MEMORY FOR THE JOB: ',n,' GB for each node'
+   write(*,'(a,i0,a,i0,a)') '    Slurm: --mem=',n,'G     PBS: -l mem=',n*nodes,'gb (total of all the nodes)'
+   write(*,*)
+
+   END SUBROUTINE print_suggested
 
    END MODULE peakmem

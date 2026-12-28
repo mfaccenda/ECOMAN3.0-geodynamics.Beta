@@ -57,14 +57,17 @@
    CHARACTER(200) :: arg,inputfilename,str
 
    !M3E!!!!!!!!!!!!!!!!!!!!!
-   integer :: errMPI,rankMPI
+   integer :: errMPI,rankMPI,sizeMPI
    !M3E!!!!!!!!!!!!!!!!!!!!!
 
    !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
    ! Get MPI info
    call MPI_COMM_RANK(MPI_COMM_WORLD,rankMPI,errMPI)
    rankMPI = rankMPI + 1
+   call MPI_COMM_SIZE(MPI_COMM_WORLD,sizeMPI,errMPI)
    !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   call check_nproc(sizeMPI)
 
    DO i = 1, iargc()
       CALL getarg(i, arg)
@@ -82,16 +85,12 @@
       write(*,*)
    endif
    !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-   call read_par_int(15,nproc1)
-   call read_par_int(15,nproc2)
-   call read_par_int(15,nproc3)
+   call skip_nproc(15)
    !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
    call read_par_char(15,input_dir)
    call read_par_char(15,output_dir)
    if (rankMPI .eq. 1 ) then
-      write(*,"(a,i10)") ' nproc1 :          ',nproc1
-      write(*,"(a,i10)") ' nproc2 :          ',nproc2
-      write(*,"(a,i10)") ' nproc3 :          ',nproc3
+      write(*,"(a,i0)") ' Number of MPI processes: ',sizeMPI
       write(*,*)
       write(*,"(a,a)") ' Input  directory: ',trim(input_dir)
       write(*,*)
@@ -125,7 +124,6 @@
    END IF
    !call read_par_double(15,strainmax)
    strainmax = 5.0d0
-   ncycmax = 50000
    if ( rankMPI .eq. 1 ) then
       write(*,"(a,i5)") ' Tinit :      ',Tinit
       write(*,"(a,i5)") ' Tstep :      ',Tstep
@@ -607,3 +605,70 @@
    CLOSE(15)
 
    END SUBROUTINE read_input_file
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! If mpirun and the program use different MPI libraries, the processes   !!!
+!!! do not see each other: each one makes the whole run alone and writes   !!!
+!!! the same output files. mpirun gives the number of processes also in an !!!
+!!! environment variable: stop if it is > 1 and MPI sees only 1 process    !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE check_nproc(sizeMPI)
+
+   IMPLICIT NONE
+
+   include 'mpif.h'
+
+   INTEGER, INTENT(IN) :: sizeMPI
+   INTEGER :: i,n,ios,errMPI
+   CHARACTER(20) :: str
+   !Open MPI; Intel MPI and MPICH; srun of Slurm
+   CHARACTER(20), PARAMETER :: names(3) = [CHARACTER(20) :: 'OMPI_COMM_WORLD_SIZE','PMI_SIZE','SLURM_STEP_NUM_TASKS']
+
+   IF(sizeMPI > 1) RETURN
+
+   DO i = 1, 3
+      CALL GET_ENVIRONMENT_VARIABLE(trim(names(i)),str,STATUS=ios)
+      IF(ios /= 0) CYCLE
+      READ(str,*,IOSTAT=ios) n
+      IF(ios /= 0) CYCLE
+      IF(n > 1) THEN
+         write(*,*)
+         write(*,"(a,i0,a)") ' ERROR: mpirun has started ',n,' processes, but each one sees only itself.'
+         write(*,"(a)") ' The MPI library of mpirun is not the one used to compile D-REX_M.'
+         write(*,"(a)") ' Use the mpirun of the same library, or compile D-REX_M again with the mpif90 of this mpirun.'
+         flush(6)
+         call MPI_ABORT(MPI_COMM_WORLD,1,errMPI)
+      END IF
+      RETURN
+   END DO
+
+   END SUBROUTINE check_nproc
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Input files made before 2026-12-28 start with the number of MPI        !!!
+!!! processes along each axis (nproc1, nproc2, nproc3), which is no longer !!!
+!!! used: skip these lines. They contain only an integer before the        !!!
+!!! comment, while the first value of the new files is a folder            !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE skip_nproc(unitt)
+
+   IMPLICIT NONE
+
+   INTEGER, INTENT(IN) :: unitt
+   INTEGER :: i,ier
+   CHARACTER(500) :: str
+
+   DO
+      READ(unitt,"(a)",IOSTAT=ier) str
+      IF(ier /= 0) RETURN
+      i = INDEX(str,'#')
+      IF(i == 1 .OR. LEN_TRIM(str) == 0) CYCLE
+      IF(i > 1) str(i:) = ' '
+      IF(VERIFY(str,' 0123456789'//ACHAR(9)) /= 0) EXIT
+   END DO
+   !This line is the first folder: go back, so that it can be read
+   BACKSPACE(unitt)
+
+   END SUBROUTINE skip_nproc

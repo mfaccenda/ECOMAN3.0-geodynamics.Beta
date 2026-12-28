@@ -1,9 +1,4 @@
 
-# MPI proc distribution along axis
-  2  # nproc1
-  1  # nproc2
-  2  # nproc3
-
 # A) INPUT AND OUTPUT DIRECTORIES/FILES
 
 # input_dir: path to input directory !!! Remember to put slash at the end

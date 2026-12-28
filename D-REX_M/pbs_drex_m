@@ -1,23 +1,43 @@
 #!/bin/bash
 
+# PBS script of D-REX_M. Submit it from this directory with: qsub pbs_drex_m
+# Set the queue, the time and the cores of your cluster. A space after # (e.g., "# PBS") disables the option
+
 # PBS -q sm
-#PBS -N odftex       
+#PBS -N drex_m
 #PBS -l walltime=02:00:00
+# nodes = number of nodes, ppn = MPI processes on each node, ncpus = threads of each process
 # For distributed memory machine
 # PBS -l nodes=4:ppn=1:ncpus=28
 # For shared memory machine
-#PBS -l nodes=1:ppn=2:ncpus=28  
+#PBS -l nodes=1:ppn=2:ncpus=28
 # PBS -l mem=50gb
 
-# set path of wroking directory
+# set path of working directory
 cd $PBS_O_WORKDIR
 
-# set number of threads     
-export OMP_NUM_THREADS=28  
+# set number of threads
+export OMP_NUM_THREADS=28
 
- mpirun -np 2 ./drex_m ../cookbooks/2Dcartesian_convection/drexm_input.dat 
-# mpirun -np 8 ./drex_m ../cookbooks/2Dpolar_convection/drexm_input.dat
-# mpirun -np 8 ./drex_m ../cookbooks/2Dpolar_subduction/drexm_input.dat
-# mpirun -np 8 ./drex_m ../cookbooks/3Dcartesian_sinkingslab/drexm_input.dat
-# mpirun -np 8 ./drex_m ../cookbooks/3Dspherical_sinkingslab/drexm_input.dat
-# mpirun -np 16 ./drex_m ../cookbooks/3Dspherical_global/drexm_input.dat
+# memory for the local arrays of the main program and of each thread
+ulimit -s unlimited
+export OMP_STACKSIZE=512M
+
+# Each process must be free to use all its cores, otherwise its threads can run on the same core:
+#    Open MPI : option --bind-to none of mpirun
+#    Intel MPI: variable I_MPI_PIN_DOMAIN (Intel MPI ignores --bind-to none, with a warning)
+export I_MPI_PIN_DOMAIN=omp
+
+# tee writes the messages of D-REX_M in drexm.log, to follow the run with: tail -f drexm.log
+# and also in the usual file of the job (drex_m.o<job number>, which with PBS often appears only at the end of the job)
+# If two jobs run at the same time in this directory, use a different name for each log file
+# pipefail: if D-REX_M fails, the job fails too
+set -o pipefail
+
+# -np = nodes x ppn
+ mpirun --bind-to none -np 2 ./drex_m ../cookbooks/2Dcartesian_convection/drexm_input.dat 2>&1 | tee drexm.log
+# mpirun --bind-to none -np 2 ./drex_m ../cookbooks/2Dpolar_convection/drexm_input.dat 2>&1 | tee drexm.log
+# mpirun --bind-to none -np 2 ./drex_m ../cookbooks/2Dpolar_subduction/drexm_input.dat 2>&1 | tee drexm.log
+# mpirun --bind-to none -np 2 ./drex_m ../cookbooks/3Dcartesian_sinkingslab/drexm_input.dat 2>&1 | tee drexm.log
+# mpirun --bind-to none -np 2 ./drex_m ../cookbooks/3Dspherical_sinkingslab/drexm_input.dat 2>&1 | tee drexm.log
+# mpirun --bind-to none -np 2 ./drex_m ../cookbooks/3Dspherical_global/drexm_input.dat 2>&1 | tee drexm.log

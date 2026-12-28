@@ -8,9 +8,9 @@ rm -rf objects/
 # export FFLAGS="-O3 -march=core-avx2 -qopenmp" (Intel compiler, CPUs without AVX-512). Never use -x flags on AMD CPUs
 FFLAGS=${FFLAGS:-"-O3 -xcore-avx512 -qopt-zmm-usage=high -qopenmp"}
 
-# Precision and storage of the fabrics:
-#    fabric_kind_sp.f90: single precision, 12 bytes per crystal (default)
-#    fabric_kind_dp.f90: double precision, 40 bytes per crystal
+# Precision of the fabrics:
+#    fabric_kind_sp.f90: single precision (default)
+#    fabric_kind_dp.f90: double precision
 FKIND=fabric_kind_sp.f90
 
 h5pfc $FFLAGS -o drex_m     \
@@ -23,15 +23,15 @@ h5pfc $FFLAGS -o drex_m     \
     peakmem.f90          \
     fegrid.f90           \
     timeinterp.f90       \
+    eulerian.f90         \
     odfdrx.f90           \
+    strainLPO.f90        \
+    pathline.f90         \
+    tensor_calc.f90      \
     D-REX_M.f90  	 \
     read_input_file.f90  \
     initgrid.f90         \
     loadsave.f90         \
-    eulerian2D.f90 	 \
-    eulerian3D.f90 	 \
-    strainLPO.f90        \
-    tensor_calc.f90      \
     ../DATABASES/elastic_database.f90 \
     ../shared_funct/readfunct.f90 \
     ../shared_funct/rotmat.f90 \
