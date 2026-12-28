@@ -2,7 +2,7 @@
 # A) INPUT AND OUTPUT DIRECTORIES/FILES
 
 # input_dir: path to input directory !!! Remember to put slash at the end
-../cookbooks/2Dpolar_convection/out/
+../cookbooks/2Dpolar_convection/
  
 # output_dir: path to output directory !!! Remember to put slash at the end
 ../cookbooks/2Dpolar_convection/out/

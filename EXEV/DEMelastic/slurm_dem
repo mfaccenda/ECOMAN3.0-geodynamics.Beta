@@ -1,0 +1,19 @@
+#!/bin/bash
+
+# Slurm script of DEMelastic. Submit it from this directory with: sbatch slurm_dem
+# Set the partition, the time and the cores of your cluster. ## disables an option
+
+##SBATCH --partition=dm
+#SBATCH --job-name=demelastic
+#SBATCH --time=24:00:00
+# one process, cpus-per-task = number of threads
+#SBATCH --nodes=1 --ntasks=1 --cpus-per-task=28
+#SBATCH --mem=2G
+
+# set path of working directory
+cd $SLURM_SUBMIT_DIR
+
+# set number of threads
+export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
+
+./demelastic

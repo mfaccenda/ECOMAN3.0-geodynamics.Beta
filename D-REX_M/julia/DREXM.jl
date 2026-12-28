@@ -197,6 +197,11 @@ Base.show(io::IO, p::Input) = print(io, "Input of D-REX_M (", p["output_dir"], "
 # Runs
 #--------------------------------------------------------------------------------------------
 
+# Launcher of the MPI processes. Each process must be free to use all its cores, otherwise its threads can run on
+# the same core: --bind-to none for Open MPI, the variable I_MPI_PIN_DOMAIN = omp for Intel MPI, which ignores
+# --bind-to none with a warning
+const MPIRUN = `mpirun --bind-to none`
+
 """
 Prepare a run in `<output_dir>/run`:
 
@@ -247,26 +252,28 @@ function prepare(p::Input, nproc::Integer, root::AbstractString, overwrite::Bool
 end
 
 """
-    run_drexm(p; nproc, threads, mpirun = `mpirun`, root = DREXM.ROOT, overwrite = false)
+    run_drexm(p; nproc, threads, mpirun = MPIRUN, root = DREXM.ROOT, overwrite = false)
 
 Run D-REX_M with the input `p` and wait until it ends. Returns the output folder.
 
 - `nproc`: number of MPI processes
 - `threads`: OpenMP threads of each MPI process
-- `mpirun`: launcher with its options, for example `` `mpirun -ppn 2` ``
+- `mpirun`: launcher with its options, for example `` `mpirun --bind-to none -ppn 2` ``. The default is
+  `` `mpirun --bind-to none` ``
 - `root`: folder of ECOMAN
 - `overwrite`: allow a run in an output folder that already contains one
 
 The messages of D-REX_M are saved in `<output_dir>/run/drexm.log`.
 """
-function run_drexm(p::Input; nproc::Integer, threads::Integer, mpirun::Cmd = `mpirun`, root = ROOT,
+function run_drexm(p::Input; nproc::Integer, threads::Integer, mpirun::Cmd = MPIRUN, root = ROOT,
                    overwrite = false)
     # Step 1: folder of the run
     rundir, exe = prepare(p, nproc, root, overwrite)
     output_dir, log = dirname(rundir), joinpath(rundir, "drexm.log")
     # Step 2: command. OMP_NUM_THREADS = number of threads of each process
     # The folder is set after the variable: in Julia 1.6 addenv removes it
-    cmd = addenv(`$mpirun -np $nproc $exe ../drexm_input.dat`, "OMP_NUM_THREADS" => string(threads))
+    cmd = addenv(`$mpirun -np $nproc $exe ../drexm_input.dat`, "OMP_NUM_THREADS" => string(threads),
+                 "I_MPI_PIN_DOMAIN" => "omp")
     cmd = Cmd(cmd; dir = joinpath(rundir, "D-REX_M"), ignorestatus = true)
     # Step 3: run, with all the messages in the log
     println("D-REX_M: ", nproc, " MPI processes x ", threads, " threads, output in ", output_dir)
@@ -297,7 +304,7 @@ end
 """
     submit_drexm(p; nproc, threads, nodes = 1, walltime = "02:00:00", queue = "", name = "drex_m",
                  setup = "", pbs_pro = false, options = String[], submit = true,
-                 mpirun = `mpirun`, root = DREXM.ROOT, overwrite = false)
+                 mpirun = MPIRUN, root = DREXM.ROOT, overwrite = false)
 
 Write the PBS script `<output_dir>/run/drexm.pbs` and submit it with `qsub`. Returns the
 identifier of the job. To be used on the login node.
@@ -316,7 +323,7 @@ The other arguments are those of [`run_drexm`](@ref).
 """
 function submit_drexm(p::Input; nproc::Integer, threads::Integer, nodes::Integer = 1,
                       walltime = "02:00:00", queue = "", name = "drex_m", setup = "", pbs_pro = false,
-                      options = String[], submit = true, mpirun::Cmd = `mpirun`,
+                      options = String[], submit = true, mpirun::Cmd = MPIRUN,
                       root = ROOT, overwrite = false)
     # Step 1: checks, before writing any file
     nproc % nodes == 0 || error("$nproc MPI processes cannot be divided equally among $nodes nodes")
@@ -343,6 +350,7 @@ function submit_drexm(p::Input; nproc::Integer, threads::Integer, nodes::Integer
         println(io)
         isempty(setup) || println(io, setup, "\n")
         println(io, "export OMP_NUM_THREADS=", threads)
+        println(io, "export I_MPI_PIN_DOMAIN=omp")
         println(io, "cd ", joinpath(rundir, "D-REX_M"))
         println(io, command, " > ../drexm.log 2>&1")
     end

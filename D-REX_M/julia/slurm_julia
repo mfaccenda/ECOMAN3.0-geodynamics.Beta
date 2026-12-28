@@ -1,0 +1,13 @@
+#!/bin/bash
+
+#SBATCH --job-name=drexm_julia
+#SBATCH --time=02:00:00
+# nodes, MPI processes per node (nproc / nodes), threads of each process
+#SBATCH --nodes=1 --ntasks-per-node=2 --cpus-per-task=14
+
+# All the models of run_drexm.jl in one job, one after the other. Submit it from this directory with:
+# sbatch slurm_julia
+
+cd $SLURM_SUBMIT_DIR
+
+julia run_drexm.jl run

@@ -113,6 +113,11 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
       - the change of the velocity listed in the log file does not depend any more on the number of MPI processes
    - the file `cycle.txt` is no longer written, because there is no common cycle of all the aggregates. The log file is shorter
 
+- Scripts for clusters (2026-12-28):
+   - `D-REX_M/pbs_drex_m`, `D-REX_M/RUN` and the Julia wrapper start D-REX_M with `mpirun --bind-to none` (Open MPI) and `I_MPI_PIN_DOMAIN=omp` (Intel MPI). Without them the threads of a process can run on the same core. All the examples use 2 MPI processes, as the resources of the PBS script
+   - new Slurm scripts, one for each PBS script: `slurm_drex_m`, `slurm_julia`, `slurm_viztomo`, `slurm_vizvisc` and `slurm_dem` (`EXEV/DEMelastic` and `EXEV/DEMviscous`)
+   - `cookbooks/2Dpolar_convection/drexm_input.dat`: `input_dir` is now the folder that contains the `vtp` file
+
 - `D_REX_S` (2026-12-28): uses the new routines of `D_REX_M`, 2 times faster with 1728 crystals. In `fossilfabric.h5` the finite strain tensor and the fabric are at the same strain (before, one step apart)
 
 - `D_REX_S`, `D_REX_M`:

@@ -1,0 +1,37 @@
+#!/bin/bash
+
+# Slurm script of D-REX_M. Submit it from this directory with: sbatch slurm_drex_m
+# Set the partition, the time and the cores of your cluster. ## disables an option
+
+##SBATCH --partition=sm
+#SBATCH --job-name=drex_m
+#SBATCH --time=02:00:00
+# nodes = number of nodes, ntasks-per-node = MPI processes on each node, cpus-per-task = threads of each process
+# For distributed memory machine
+##SBATCH --nodes=4 --ntasks-per-node=1 --cpus-per-task=28
+# For shared memory machine
+#SBATCH --nodes=1 --ntasks-per-node=2 --cpus-per-task=28
+##SBATCH --mem=50G
+
+# set path of working directory
+cd $SLURM_SUBMIT_DIR
+
+# set number of threads: the cores of each process
+export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
+
+# memory for the local arrays of the main program and of each thread
+ulimit -s unlimited
+export OMP_STACKSIZE=512M
+
+# Each process must be free to use all its cores, otherwise its threads can run on the same core:
+#    Open MPI : option --bind-to none of mpirun
+#    Intel MPI: variable I_MPI_PIN_DOMAIN (Intel MPI ignores --bind-to none, with a warning)
+export I_MPI_PIN_DOMAIN=omp
+
+# -np = nodes x ntasks-per-node
+ mpirun --bind-to none -np 2 ./drex_m ../cookbooks/2Dcartesian_convection/drexm_input.dat
+# mpirun --bind-to none -np 2 ./drex_m ../cookbooks/2Dpolar_convection/drexm_input.dat
+# mpirun --bind-to none -np 2 ./drex_m ../cookbooks/2Dpolar_subduction/drexm_input.dat
+# mpirun --bind-to none -np 2 ./drex_m ../cookbooks/3Dcartesian_sinkingslab/drexm_input.dat
+# mpirun --bind-to none -np 2 ./drex_m ../cookbooks/3Dspherical_sinkingslab/drexm_input.dat
+# mpirun --bind-to none -np 2 ./drex_m ../cookbooks/3Dspherical_global/drexm_input.dat

@@ -1,0 +1,25 @@
+#!/bin/bash
+
+# Slurm script of VIZTOMO. Submit it from this directory with: sbatch slurm_viztomo
+# Set the partition, the time and the cores of your cluster. ## disables an option
+
+##SBATCH --partition=dm
+#SBATCH --job-name=viztomo
+#SBATCH --time=24:00:00
+# one process, cpus-per-task = number of threads
+#SBATCH --nodes=1 --ntasks=1 --cpus-per-task=28
+##SBATCH --mem=200G
+
+# set path of working directory
+cd $SLURM_SUBMIT_DIR
+
+# set number of threads
+export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
+
+# ./viztomo ../cookbooks/2Dcartesian_convection/viztomo_input.dat
+# ./viztomo ../cookbooks/2Dpolar_convection/viztomo_input.dat
+# ./viztomo ../cookbooks/2Dpolar_subduction/viztomo_input.dat
+# ./viztomo ../cookbooks/2Dpolar_subduction/viztomo_input_spo.dat
+ ./viztomo ../cookbooks/3Dcartesian_sinkingslab/viztomo_input.dat
+# ./viztomo ../cookbooks/3Dspherical_sinkingslab/viztomo_input.dat
+# ./viztomo ../cookbooks/3Dspherical_global/viztomo_input.dat
