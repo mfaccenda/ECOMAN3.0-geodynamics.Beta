@@ -192,6 +192,11 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
 - `VIZTOMO` (2026-12-27): `tomosv` is now `tomodvsmodel`, the velocity of the geodynamic model used for `dVs` in the `tomo` files, and has the same numbers as `dvpvsmod`: 3 = Vsv, 4 = Vsh (new), 5 = isotropic Vs (Voigt average of both). Before, 1 = Vsv and 2 = Voigt average: files with `tomosv` or with these values stop with a message.
    - `tomoxi` given as Vsh is compared only with `tomodvsmodel` = 3, because it needs the absolute Vsv in `tomovs`
 
+- `VIZTOMO` (2026-12-28): with `tomomod` = 1 the `tomo` files contain the same fields as the Eulerian grid, filtered: `dVp` and `dVs` (`vpvsmod` and `dvpvsmod` > 0), radial anisotropy (`radialmod` > 0) and azimuthal anisotropy (`azimod` > 0), with the same definitions and units. The fields that are switched off are not written, and `tomodvsmodel` is used only with `tomomod` = 2
+   - the radial anisotropy is therefore Vsh^2/Vsv^2 with `radialmod` = 1 (before, always 100*(Vsh^2/Vsv^2 - 1), which is still used with `tomomod` = 2)
+   - nodes that are not sufficiently deformed (`ln_fse < ln_fse_min`) are isotropic, as in the `eulerian` and `azianis` files
+   - `tomo*.txt` contains only the rms of these fields and the average radial anisotropy
+
 Corrections (2026-12-26) in `D_REX_M`, included in the new calculation of the velocity gradient:
    - 2D models: the velocity gradient was wrong in the cells next to the non-periodic boundaries, because the derivatives normal to the boundary were 0 at the boundary nodes
    - 2D models in polar coordinates with ODFTEX: the condition of incompressibility was applied to the derivatives along Phi and R of the Cartesian components, which have different units

@@ -473,15 +473,6 @@ END DO;END DO;END DO;END DO
 
 !END Fill empty nodes
 
-!Filter the global model as in tomography models, and compare
-IF(tomomod > 0) THEN
-   IF(icomod == 1) THEN
-      CALL tomography(dt_str5,str2)
-   ELSE
-      WRITE(*,"(a)") ' WARNING : tomomod is only available for global models with the icosahedral grid (icofact >= 1)'
-   END IF
-END IF
-
 IF(specfem3Dmod > 0) THEN
 
    print *,' Save input file for specfem3D globe'
@@ -1173,6 +1164,16 @@ IF(azimod .NE. 0) THEN
    
 END IF
 !End azimod
+
+!Filter the global model as in tomography models: the fields calculated above (tomomod = 1),
+!or those of tomodvsmodel, radial and azimuthal anisotropy to compare with tomofile (tomomod = 2)
+IF(tomomod > 0) THEN
+   IF(icomod == 1) THEN
+      CALL tomography(dt_str5,str2,dVp,dVs,E_chi)
+   ELSE
+      WRITE(*,"(a)") ' WARNING : tomomod is only available for global models with the icosahedral grid (icofact >= 1)'
+   END IF
+END IF
 
      
 !!! Write infos in hdf5 format
