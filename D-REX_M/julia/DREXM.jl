@@ -197,10 +197,11 @@ Base.show(io::IO, p::Input) = print(io, "Input of D-REX_M (", p["output_dir"], "
 # Runs
 #--------------------------------------------------------------------------------------------
 
-# Launcher of the MPI processes. Each process must be free to use all its cores, otherwise its threads can run on
-# the same core: --bind-to none for Open MPI, the variable I_MPI_PIN_DOMAIN = omp for Intel MPI, which ignores
-# --bind-to none with a warning
-const MPIRUN = `mpirun --bind-to none`
+# Launcher of the MPI processes. With Open MPI each process uses the cores of one socket, so its threads stay close
+# to their memory. If the threads of one process are more than the cores of a socket: `mpirun --bind-to none`.
+# if-supported: no error on the systems that cannot bind the processes (macOS)
+# Intel MPI ignores these options (with a warning): it uses the variable I_MPI_PIN_DOMAIN = omp
+const MPIRUN = `mpirun --map-by socket --bind-to socket:if-supported`
 
 """
 Prepare a run in `<output_dir>/run`:
@@ -258,8 +259,8 @@ Run D-REX_M with the input `p` and wait until it ends. Returns the output folder
 
 - `nproc`: number of MPI processes
 - `threads`: OpenMP threads of each MPI process
-- `mpirun`: launcher with its options, for example `` `mpirun --bind-to none -ppn 2` ``. The default is
-  `` `mpirun --bind-to none` ``
+- `mpirun`: launcher with its options, for example `` `mpirun --bind-to none` ``. The default is
+  `` `mpirun --map-by socket --bind-to socket:if-supported` ``
 - `root`: folder of ECOMAN
 - `overwrite`: allow a run in an output folder that already contains one
 

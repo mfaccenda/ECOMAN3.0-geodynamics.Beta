@@ -23,9 +23,12 @@ export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
 ulimit -s unlimited
 export OMP_STACKSIZE=512M
 
-# Each process must be free to use all its cores, otherwise its threads can run on the same core:
-#    Open MPI : option --bind-to none of mpirun
-#    Intel MPI: variable I_MPI_PIN_DOMAIN (Intel MPI ignores --bind-to none, with a warning)
+# Placement of the MPI processes (Open MPI):
+#    --map-by socket --bind-to socket : one process (or more) for each socket. The threads stay close to their memory. Fastest
+#    --bind-to none                   : if the threads of one process are more than the cores of a socket
+#    With no option, 1 or 2 processes are bound to a single core each, and all their threads run on it
+# Intel MPI ignores these options (with a warning): it uses the variable I_MPI_PIN_DOMAIN
+BIND="--map-by socket --bind-to socket"
 export I_MPI_PIN_DOMAIN=omp
 
 # tee writes the messages of D-REX_M in drexm.log, to follow the run with: tail -f drexm.log
@@ -35,9 +38,9 @@ export I_MPI_PIN_DOMAIN=omp
 set -o pipefail
 
 # -np = nodes x ntasks-per-node
- mpirun --bind-to none -np 2 ./drex_m ../cookbooks/2Dcartesian_convection/drexm_input.dat 2>&1 | tee drexm.log
-# mpirun --bind-to none -np 2 ./drex_m ../cookbooks/2Dpolar_convection/drexm_input.dat 2>&1 | tee drexm.log
-# mpirun --bind-to none -np 2 ./drex_m ../cookbooks/2Dpolar_subduction/drexm_input.dat 2>&1 | tee drexm.log
-# mpirun --bind-to none -np 2 ./drex_m ../cookbooks/3Dcartesian_sinkingslab/drexm_input.dat 2>&1 | tee drexm.log
-# mpirun --bind-to none -np 2 ./drex_m ../cookbooks/3Dspherical_sinkingslab/drexm_input.dat 2>&1 | tee drexm.log
-# mpirun --bind-to none -np 2 ./drex_m ../cookbooks/3Dspherical_global/drexm_input.dat 2>&1 | tee drexm.log
+ mpirun $BIND -np 2 ./drex_m ../cookbooks/2Dcartesian_convection/drexm_input.dat 2>&1 | tee drexm.log
+# mpirun $BIND -np 2 ./drex_m ../cookbooks/2Dpolar_convection/drexm_input.dat 2>&1 | tee drexm.log
+# mpirun $BIND -np 2 ./drex_m ../cookbooks/2Dpolar_subduction/drexm_input.dat 2>&1 | tee drexm.log
+# mpirun $BIND -np 2 ./drex_m ../cookbooks/3Dcartesian_sinkingslab/drexm_input.dat 2>&1 | tee drexm.log
+# mpirun $BIND -np 2 ./drex_m ../cookbooks/3Dspherical_sinkingslab/drexm_input.dat 2>&1 | tee drexm.log
+# mpirun $BIND -np 2 ./drex_m ../cookbooks/3Dspherical_global/drexm_input.dat 2>&1 | tee drexm.log

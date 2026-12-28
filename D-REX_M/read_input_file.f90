@@ -131,6 +131,7 @@
       write(*,"(a,i5)") ' OutputStep : ',OutputStep
       write(*,*)
       if(Tinit == Tend) write(*,"(a,E14.3)")  ' Tinit = Tend --> steady-state flow for ',timemax
+      if(Tinit == Tend) write(*,"(a,i5,a)") ' fieldtype :  ',fieldtype,' --> not used in steady state'
       if(Tinit < Tend .AND. fieldtype == 1) write(*,"(a,i5,a)") ' fieldtype :  ',fieldtype,' --> instantaneous fields, cubic interpolation in time'
       if(Tinit < Tend .AND. fieldtype == 2) write(*,"(a,i5,a)") ' fieldtype :  ',fieldtype,' --> averaged fields, parabolic interpolation in time'
       write(*,*)
@@ -573,7 +574,7 @@
          write(*,"(a,i5)") ' fabrictransformmod: ',fabrictransformmod
          write(*,"(a,i5)") ' ptmod:              ',ptmod
          write(*,"(a,i5)") ' eosmod:             ',eosmod
-         write(*,"(a,f9.2,a)") ' fractvoigt:     ',fractvoigt,' (%)'
+         write(*,"(a,f9.2,a)") ' fractvoigt:     ',fractvoigt*100d0,' (%)'
       endif
 
       IF(ptmod > 0 .AND. (eosmod < 1 .OR. eosmod > 5)) THEN
