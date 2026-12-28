@@ -50,6 +50,7 @@
 
    USE comvar
    USE timeinterp
+   USE pathline
    USE fabstore
    USE odfstore
    USE hdf5
@@ -61,10 +62,14 @@
 
    IMPLICIT NONE
 
-   INTEGER :: i1,i2,i3,i,j,k,gi,j1,j2,j3,m,ptmod0,ptnum,yy,marknum00,t,tdmax,db ! loop counters
+   INTEGER :: i1,i2,i3,i,j,gi,j1,j2,m,ptnum,yy,marknum00,tdmax,db ! loop counters
 
-   ! eulerian angles
-   DOUBLE PRECISION :: phi1,theta,phi2,memnodes,memmark,dummy,lr,cr
+   ! memory (bytes) of the results for each aggregate, and of the fabrics that must be saved if the run is divided in parts
+   DOUBLE PRECISION :: memmark,mfab,lr,cr
+
+   TYPE(pathtype) :: p
+
+   EXTERNAL :: orient_sum
 
    ! matrixes of initial random eulerian angles
    DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: Rhodum,Vpdum,Vsdum
@@ -99,8 +104,6 @@
       print *,' '
    endif
 
-   ALLOCATE(l(nt*tpad,3,3),e(nt*tpad,3,3),epsnot(nt*tpad))
-
    pi = 3.141592653589793238462643383279d0
    deg2rad = pi/180.0d0
 
@@ -108,9 +111,6 @@
 
    !Read input file infos
    CALL read_input_file(input_dir,output_dir)
-
-   !Number of files to be processed
-   tnum=(Tend-Tinit)/Tstep+1
 
    !Scale coordinates 
    IF(cartspher>1) THEN
@@ -245,26 +245,12 @@
 !!! Xol given as a percentage
    Xol = Xol/1d2
 
-!!! Initialization of the Eulerian fields: velocity, FSE, P, T, etc.
+!!! Initialization of the Eulerian grid
    yy = yinyang
    IF(dimensions == 2) nx3 = 1
    nodenum = nx1*nx2*nx3
 
-   ALLOCATE(X1(nx1),X2(nx2),X3(nx3),Ui(yy,3,nx1,nx2,nx3))
-   memnodes=nx1+nx2+nx3+DBLE(nodenum)*yy*5 !Including V1,V2 in loadsave.f90
-   IF(dimensions == 3) memnodes = memnodes + nodenum*yy !Including V3 in loadsave.f90
-
-   IF(ptmod > 0) THEN 
-      ALLOCATE(Tk(yy,nx1,nx2,nx3),Pa(yy,nx1,nx2,nx3))
-      memnodes = memnodes + nodenum*yy*4 !Including Tk0 and P0 in loadsave.f90
-   END IF
-   IF(fractdislmod > 0) THEN 
-      ALLOCATE(Fd(yy,nx1,nx2,nx3))
-      memnodes = memnodes + nodenum*yy*2 !Including Fd0 in loadsave.f90
-   END IF
-   Ui = 0d0
-   !Files kept in memory to interpolate in time (single precision, see timeinterp.f90)
-   IF(Tinit < Tend) memnodes = memnodes + (5-fieldtype)*0.5d0*nodenum*yy*(3 + 2*MIN(ptmod,1) + MIN(fractdislmod,1))
+   ALLOCATE(X1(nx1),X2(nx2),X3(nx3))
 
    x1stp = (x1max-x1min)/dble(nx1-1)
    x2stp = (x2max-x2min)/dble(nx2-1)
@@ -299,6 +285,7 @@
 
    !Grids with variable spacing: use the coordinates saved in the first file
    CALL load_grid(Tinit,input_dir)
+   CALL grid_setup
 
    call MPI_Barrier(MPI_COMM_WORLD,errMPI)
 
@@ -307,13 +294,8 @@
       write(*,*)
    endif
 
-!!! Time interval and number of cycles of each file
-   CALL time_intervals(input_dir)
-
-   if ( rankMPI .eq. 1 ) then
-      write(*,'(a,i13)') ' TOTAL NUMBER OF CYCLES FOR THE RUN + INITIAL SETUP = ',ncycmax
-      write(*,*)
-   endif
+!!! Time interval of each file
+   CALL time_files(input_dir)
 
 !!! Initialization of the Lagrangian grid with crystal aggregates
 
@@ -332,42 +314,19 @@
    marknumtot = 0
    call MPI_Allreduce(marknum, marknumtot, 1, MPI_INTEGER, MPI_SUM,  MPI_COMM_WORLD, errMPI)
 
-   write(*,*)
-   write(*,'(a,i0,a,i0)') ' Number of aggregates in the domain = ',marknum,' | rank: ',rankMPI
-
-   call MPI_Barrier(MPI_COMM_WORLD,errMPI)
-
    if ( rankMPI .eq. 1 ) then
       write(*,*)
-      write(*,'(a,i0)') ' Total number of aggregates = ',marknumtot       
+      write(*,'(a,i0,a,i0,a)') ' Total number of aggregates = ',marknumtot,', about ',marknumtot/sizeMPI,' for each MPI process'
       write(*,*)
    endif
 
-   ALLOCATE(mx1(marknum),mx2(marknum),mx3(marknum),mYY(marknum),rocktype(marknum),rho(marknum))
-   !Option set by an environment variable (see module.f90)
-   trajmode = trajmode0 ; IF(yy == 2) trajmode = 0
-   CALL GET_ENVIRONMENT_VARIABLE('DREX_TRAJ',str,i,j) ; IF(j == 0 .AND. i > 0) READ(str,*) k
-   IF(j == 0 .AND. i > 0 .AND. yy == 1) trajmode = k
-   if ( rankMPI .eq. 1 ) then
-      write(*,'(a,i2)') ' Storage of trajectories: ',trajmode
-      write(*,*)
-   endif
-
-   IF(trajmode == 1) THEN
-      ALLOCATE(mx123(marknum,1,dimensions),mdx(marknum,ncycmax,dimensions),ipos(marknum,dimensions))
-   ELSE
-      ALLOCATE(mx123(marknum,ncycmax,dimensions))
-   END IF
-   ALLOCATE(mrtYY(marknum,ncycmax,yy),mdb(marknum)) !yy = 2 for yin-yang grids
-   ALLOCATE(max_strain(marknum))
-   ALLOCATE(Fij(3,3,marknum))
-
-   memmark = marknum*(16.125 + ncycmax*((4d0-2d0*trajmode)*dimensions+yy)/8d0 + trajmode*1.5d0*dimensions) !mx123 is REAL (4 bytes), mdb and mrtYY are INT (1 bytes)
-   !memmark = marknum*16 !rocktype and mYY are INT (4 bytes) and thus together amount to one 8 bytes array
-   !Account for Xsave
+   ALLOCATE(mx1(marknum),mx2(marknum),mx3(marknum),mYY(marknum),rocktype(marknum),mdb(marknum))
+   ALLOCATE(max_strain(marknum),Fij(3,3,marknum),rho(marknum))
+   memmark = 8d0*(4 + 9 + 1) + 9d0
+   !Temperature, pressure and 21 elastic moduli
    IF(fsemod == 0) THEN
-      memmark = memmark + marknum*21
-      IF(ptmod > 0) memmark = memmark + marknum*2 ! mtk, mpgpa 
+      ALLOCATE(Tsave(marknum),Psave(marknum),Xsave(21,marknum))
+      memmark = memmark + 8d0*(2 + 21)
    END IF
 
 !!! Initialize arrays
@@ -376,77 +335,26 @@
    DO m = 1, marknum
       mx1(m) = 0d0 ; mx2(m) = 0d0 ; mx3(m) = 0d0
       mYY(m) = 1 ; rocktype(m) = 1
-      rho(m) = 0d0 ; max_strain(m) = 0d0
-   END DO
-   !$omp end parallel do
-   !$omp parallel do schedule(static) private(i)
-   DO m = 1, marknum
-      DO i = 1, ncycmax
-         IF(trajmode == 1) THEN ; mdx(m,i,:) = 0_2 ; ELSE ; mx123(m,i,:) = 0e0 ; END IF
-         mrtYY(m,i,:) = 1_1
-      END DO
+      !Initial thermodynamic database type
+      mdb(m) = 1
+      rho(m) = 3353d0 ; max_strain(m) = 0d0
+      !Initial deformation gradient tensor
+      Fij(:,:,m) = id3
+      IF(fsemod == 0) THEN ; Tsave(m) = 300d0 ; Psave(m) = 1d5 ; Xsave(:,m) = 0d0 ; END IF
    END DO
    !$omp end parallel do
 
-!!! Set initial thermodynamic database type
-   mdb = 1
+   !Coordinates of the aggregates of this MPI process (see DistGrid.F90). Those of the Yang grid are the same as in the Yin grid
+   marknum00 = Ranknnmrk
+   call GetCoord(marknum00,mx1,mx2,mx3)
+   DO m = marknum00+1, marknum
+      mx1(m) = mx1(m-marknum00)
+      mx2(m) = mx2(m-marknum00)
+      mx3(m) = mx3(m-marknum00)
+      mYY(m) = 2
+   END DO
 
-!!! Initial deformation gradient tensor
-   Fij = 0d0 ; Fij(1,1,:) = 1d0 ; Fij(2,2,:) = 1d0 ; Fij(3,3,:) = 1d0
-
-   m = 0
-  
-   !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-   IF(cartspher == 1) THEN
-
-      marknum00 = marknum
-      call GetCoordCart(dimensions,marknum00,mx1,mx2,mx3)
-
-   ELSE
-
-      marknum00 = marknum
-      if(yy == 2) marknum00 = marknum / 2
-      call GetCoordSphe(dimensions,marknum00,mx1,mx2,mx3)
-
-      IF(dimensions == 3) THEN
-         !Add markers for Yang grid
-         IF(yy == 2) THEN
-           marknum00 = marknum/2
-           DO i1=marknum00+1,marknum
-              mx1(i1) = mx1(i1-marknum00)
-              mx2(i1) = mx2(i1-marknum00)
-              mx3(i1) = mx3(i1-marknum00)
-              mYY(i1) = 2
-           END DO
-         END IF
-      END IF
-   
-   END IF
-   !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-   
    IF(fsemod == 0) THEN
-
-!!! tensor \epsilon_{ijk}
-
-   alt=0d0
-   alt(1,2,3) = 1d0 ; alt(2,3,1) = 1d0 ; alt(3,1,2) = 1d0
-   alt(1,3,2) = -1d0 ; alt(2,1,3) = -1d0 ; alt(3,2,1) = -1d0
-
-!!! tensor \delta_{ij}
-
-   del=0d0
-   del(1,1) = 1d0 ; del(2,2) = 1d0 ; del(3,3) = 1d0
-
-!!! tensors of indices
-
-   ijkl(1,1) = 1 ; ijkl(1,2) = 6 ; ijkl(1,3) = 5
-   ijkl(2,1) = 6 ; ijkl(2,2) = 2 ; ijkl(2,3) = 4
-   ijkl(3,1) = 5 ; ijkl(3,2) = 4 ; ijkl(3,3) = 3
-
-   l1(1) = 1 ; l1(2) = 2 ; l1(3) = 3
-   l1(4) = 2 ; l1(5) = 3 ; l1(6) = 1
-   l2(1) = 1 ; l2(2) = 2 ; l2(3) = 3
-   l2(4) = 3 ; l2(5) = 1 ; l2(6) = 2
 
 !!! scaling factor for elastic tensor inversion
 
@@ -465,8 +373,7 @@
    CALL elastic_database(S0,dS0dp,dS0dp2,dS0dt,dS0dpt,dS0dp5,dS0dt5)
 
 !!! Same grain size and initial orientations acs0 (shared_funct/initorient.f90), equal in all MPI processes.
-!!! Memory for the fabric of an aggregate is allocated when it is modified for the first time (see fabstore in
-!!! fabric.f90 and odfstore in odfdrx.f90): the value printed below is the maximum
+!!! mfab = maximum memory of the fabrics, needed only if they must be saved between two parts of the run
 
    ALLOCATE(acs0(size,3,3))
 
@@ -474,31 +381,31 @@
 
 !!! D-REX
 
-      if ( rankMPI .eq. 1 ) CALL init_orientations(drexlpoinitmod,size3,size,acs0)
+      CALL init_orientations(drexlpoinitmod,size3,size,acs0,rankMPI-1,sizeMPI,orient_sum)
       CALL MPI_BCAST(acs0,9*size,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,errMPI)
 
-      CALL fab_init(marknum,size,acs0,.TRUE.)
+      CALL fab_init(size,acs0)
       CALL fab_setup(size,tau,stressexp,lambda,Mob,chi,Xol)
 
-      memmark = memmark + marknum*(2d0*fab_words(size) + 14d0) !fabrics, acL, acstr and acrot
+      mfab = DBLE(marknum)*size*8
+      IF(Xol(1) < 1d0) mfab = 2*mfab
 
    ELSE
 
 !!! ODFTEX: always the evenly spaced set
 
-      if ( rankMPI .eq. 1 ) CALL init_orientations(1,size3,size,acs0)
+      CALL init_orientations(1,size3,size,acs0,rankMPI-1,sizeMPI,orient_sum)
       CALL MPI_BCAST(acs0,9*size,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,errMPI)
 
-      CALL odf_init(marknum,size,acs0)
+      CALL odf_init(size,acs0)
 
-      memmark = memmark + marknum*odf_words(size)
+      mfab = DBLE(marknum)*odf_words(size)*8
 
    END IF   
 
 !!! End initializing crystal orientations
 
 !!! Load mantle density database made with PERPLE_X
-   rho = 3353d0
    IF(ptmod > 0) THEN
 
       !Maximum number of databases
@@ -553,18 +460,32 @@
 
    END IF
 
-!!! Set initial rocktype
+   ELSE
 
-   !Load initial P-T fields
-   IF(ptmod > 1) CALL load(1,Tend,input_dir)
-   DO m = 1, marknum
-
-      CALL rocktypecheck(m)
-
-   END DO
+      mfab = 0d0
 
    END IF
    !end of IF(fsemod == 0) THEN
+
+!!! Memory of the files with velocity, temperature, etc. If they need too much memory, the run is divided in parts. Then load
+!!! those needed by the last part, from which the backward advection starts
+   CALL time_memory(mfab,36d0*marknum)
+   IF(npart > 1) THEN
+      ALLOCATE(partx(4,marknum,npart),partrt(2,marknum,npart))
+      IF(fsemod == 0 .AND. texmod == 0) CALL fab_keep(marknum)
+      IF(fsemod == 0 .AND. texmod > 0) ALLOCATE(odfa(marknum))
+   END IF
+   CALL load_part(npart,input_dir)
+
+!!! Set initial rocktype
+   IF(fsemod == 0) THEN
+      DO m = 1, marknum
+         p%x = (/ mx1(m),mx2(m),mx3(m) /) ; p%rt = rocktype(m) ; p%yy = mYY(m) ; p%db = mdb(m)
+         IF(feactive) p%itp(1) = 0
+         CALL rocktypecheck(0,p)
+         rocktype(m) = p%rt
+      END DO
+   END IF
 
    !Delete markers of YANG grid overlapping with YIN grid
    IF(yy == 2) THEN
@@ -579,24 +500,17 @@
 
    END IF
 
-   !Save initial setup
-   DO m=1,marknum
-       CALL save_position(m,ncycmax)
-       mrtYY(m,ncycmax,1) = INT(rocktype(m),1)
-       IF(yy == 2) mrtYY(m,ncycmax,2) = INT(mYY(m),1)
-       !Aggregates deleted from the start (overlap of yin-yang grids) are never processed
-       IF(rocktype(m) >= 100) mrtYY(m,:,1) = INT(rocktype(m),1)
-   END DO
+   !Fossil fabric imposed at the start (1) or at the end (2) of the run
+   IF(fossilfabric > 0) CALL read_fossil_fabric
+
+   !Save the final state of the aggregates (see get_state in D-REX_M.f90)
+   IF(npart > 1) THEN
+      partx(1,:,npart) = mx1 ; partx(2,:,npart) = mx2 ; partx(3,:,npart) = mx3 ; partx(4,:,npart) = 0d0
+      partrt(1,:,npart) = INT(rocktype,2) ; partrt(2,:,npart) = INT(mYY,2)
+   END IF
 
    if ( rankMPI .eq. 1 ) then
-      write(*,*)
-      write(*,'(a,1f6.2,a,1f9.2,a)') ' Total memory needed for Eulerian grid is ',memnodes*8*sizeMPI/1d9,' GB, of which ',memnodes*8/1d9,' per CPU node'
-  
-      write(*,*)
-      write(*,'(a,1f6.2,a,1f9.2,a)') ' Total memory needed for crystal aggregates is ',((memmark-1)*8+1)*sizeMPI/1d9,' GB, of which ',((memmark-1)*8+1)/1d9,' per CPU node'
-      ! Add 5% to account for other variables declared
-      write(*,*)
-      write(*,'(a,1f6.2,a,1f9.2,a)') ' Total memory needed is about ',((memnodes+memmark)*8*sizeMPI/1d9)*1.05d0, ' GB, of which ',((memnodes+memmark)*8/1d9)*1.05d0,' per CPU node'
+      write(*,'(a,f9.3,a)') ' Memory needed for the results of all the aggregates: ',memmark*marknumtot/1d9,' GB'
       write(*,*)
    endif
 
@@ -612,14 +526,32 @@
 
    END SUBROUTINE init0
    
+   !!! Sum of the arrays f of all the MPI processes (see init_orientations in shared_funct/initorient.f90)
+   SUBROUTINE orient_sum(k,f)
+
+   IMPLICIT NONE
+
+   include 'mpif.h'
+
+   INTEGER, INTENT(IN) :: k
+   DOUBLE PRECISION, INTENT(INOUT) :: f(k)
+   INTEGER :: errMPI
+
+   call MPI_ALLREDUCE(MPI_IN_PLACE,f,k,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,errMPI)
+
+   END SUBROUTINE orient_sum
+
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! subroutine READ_FOSSIL_FABRIC, fabric and FSE computed with D-REX_S    !!!
+!!!                                                                        !!!
+!!! subroutine SET_FOSSIL_FABRIC, set them for an aggregate with position x!!!
+!!! (grid yy) and rocktype rt, if it is in the region defined in the input !!!
+!!! file                                                                   !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE set_fossil_fabric 
+   SUBROUTINE read_fossil_fabric
 
    USE comvar
-   USE fabstore
-   USE omp_lib
    USE hdf5    
 
    IMPLICIT NONE
@@ -628,15 +560,8 @@
    include 'mpif.h'
    !M3E!!!!!!!!!!!!
 
-   INTEGER :: m,nx(3),texmod0,size0
-   DOUBLE PRECISION :: lr,rr,cr
-   DOUBLE PRECISION, DIMENSION(:), ALLOCATABLE :: odf0,odf_ens0
-   DOUBLE PRECISION, DIMENSION(:,:,:), ALLOCATABLE :: acs00,acs_ens00
-   DOUBLE PRECISION, DIMENSION(3,3) :: fse0
-
-   ! matrixes of pre-existing crystal volume fraction, orientation and FSE
+   INTEGER :: nx(3),texmod0,size0
    INTEGER(HID_T)  :: file_id ! Handles
-!  INTEGER(HID_T)  :: dcpl, group_id, dataspace_id, dataset_id, attr_id, memtype ! unused
    INTEGER     ::   error  ! Error flag
 
    !M3E!!!!!!!!!!!!!!!!!!!!!
@@ -654,7 +579,7 @@
       print *
    endif
 
-   ALLOCATE(acs00(size,3,3),acs_ens00(size,3,3),odf0(size),odf_ens0(size))
+   ALLOCATE(fosacs1(size,3,3),fosacs2(size,3,3),fosodf1(size),fosodf2(size))
 
    !!! Read infos from hdf5 file format
 
@@ -684,16 +609,16 @@
       nx(1)=size
       nx(2)=3
       nx(3)=3
-      CALL loadsave_double(0,3,file_id,nx(1:3),H5T_NATIVE_DOUBLE,acs00,'acs',0)
-      CALL loadsave_double(0,1,file_id,nx(1:1),H5T_NATIVE_DOUBLE,odf0,'odf',0)
-      CALL loadsave_double(0,3,file_id,nx(1:3),H5T_NATIVE_DOUBLE,acs_ens00,'acs_ens',0)
-      CALL loadsave_double(0,1,file_id,nx(1:1),H5T_NATIVE_DOUBLE,odf_ens0,'odf_ens',0)
+      CALL loadsave_double(0,3,file_id,nx(1:3),H5T_NATIVE_DOUBLE,fosacs1,'acs',0)
+      CALL loadsave_double(0,1,file_id,nx(1:1),H5T_NATIVE_DOUBLE,fosodf1,'odf',0)
+      CALL loadsave_double(0,3,file_id,nx(1:3),H5T_NATIVE_DOUBLE,fosacs2,'acs_ens',0)
+      CALL loadsave_double(0,1,file_id,nx(1:1),H5T_NATIVE_DOUBLE,fosodf2,'odf_ens',0)
 
    END IF
 
    nx(1)=3
    nx(2)=3
-   CALL loadsave_double(0,2,file_id,nx(1:2),H5T_NATIVE_DOUBLE,fse0,'Fij',0)
+   CALL loadsave_double(0,2,file_id,nx(1:2),H5T_NATIVE_DOUBLE,fosfse,'Fij',0)
 
    !Terminate access to the file.
    CALL H5Fclose_f(file_id, error)
@@ -701,61 +626,63 @@
    !Close FORTRAN interface.
    CALL H5close_f(error)
 
-   DO m = 1 , marknum
+   END SUBROUTINE read_fossil_fabric
 
-      lr = mx1(m) ; rr = mx2(m) ; cr = mx3(m)
-      IF(mYY(m) == 2) CALL yin2yang(mx1(m),mx3(m),lr,cr)
+   SUBROUTINE set_fossil_fabric(ag,x,yy,rt)
 
-      IF(lr >= mx1minfab .AND. lr <= mx1maxfab) THEN
-      IF(rr >= mx2minfab .AND. rr <= mx2maxfab) THEN
-      IF(cr >= mx3minfab .AND. cr <= mx3maxfab) THEN
+   USE comvar
+   USE deform
 
-         IF(fsemod == 0 .AND. texmod == 0) THEN
+   IMPLICIT NONE
 
-         CALL fab_reset(m)
-         CALL fab_putacs(1,m,acs00,odf0)
-         IF(rocktype(m) == 1) CALL fab_putacs(2,m,acs_ens00,odf_ens0)
+   TYPE(aggregate), INTENT(INOUT) :: ag
+   DOUBLE PRECISION, INTENT(IN) :: x(3)
+   INTEGER, INTENT(IN) :: yy,rt
+   DOUBLE PRECISION :: lr,cr
 
-         END IF
+   !Position in the Yin grid
+   lr = x(1) ; cr = x(3)
+   IF(yy == 2) CALL yin2yang(x(1),x(3),lr,cr)
 
-         Fij(:,:,m) = fse0
+   IF(lr < mx1minfab .OR. lr > mx1maxfab .OR. x(2) < mx2minfab .OR. x(2) > mx2maxfab .OR. &
+      cr < mx3minfab .OR. cr > mx3maxfab) RETURN
 
-         IF(cartspher == 2) CALL rottensor(m)
+   ag%fse = fosfse
+   IF(fsemod == 0 .AND. texmod == 0) THEN
+      CALL fab_reset(ag%fab)
+      CALL fab_set(ag%fab,1,fosacs1,fosodf1)
+      IF(rt == 1) CALL fab_set(ag%fab,2,fosacs2,fosodf2)
+   END IF
 
-      END IF; END IF; END IF
-
-   END DO
-
-   DEALLOCATE(acs00,acs_ens00,odf0,odf_ens0)
+   IF(cartspher == 2) CALL rottensor(ag,lr,cr,rt)
 
    END SUBROUTINE set_fossil_fabric
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! subroutine ROTTENSOR, rotate FSE and fabric from the axes of D-REX_S   !!!
+!!! to the position of the aggregate: longitude lr and colatitude cr       !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE rottensor(m)
+   SUBROUTINE rottensor(ag,lr,cr,rt)
 
    USE comvar
-   USE fabstore
-   USE omp_lib
+   USE deform
 
    IMPLICIT NONE
 
-   INTEGER :: m,i,j,k,p,q 
+   TYPE(aggregate), INTENT(INOUT) :: ag
+   DOUBLE PRECISION, INTENT(IN) :: lr,cr
+   INTEGER, INTENT(IN) :: rt
 
-   DOUBLE PRECISION :: phi1,theta,phi2,angle0,angle01,lr,cr
+   INTEGER :: i
+   DOUBLE PRECISION :: phi1,theta,phi2,angle0,angle01
    DOUBLE PRECISION, DIMENSION(3) :: a,b
-   DOUBLE PRECISION, DIMENSION(3,3) :: acs1,acs2,r1,r2,fse1
-   REAL(wk) :: qm(size,4),fmk(size)
+   DOUBLE PRECISION, DIMENSION(3,3) :: acs1,acs2,r1,r2
    ! eulerian angles
 
    !In D-REX_S, the vertical direction is axis 2, which coincide with the
    !Y axis in cartesian coordinates, so remove 90° from colatitude 
-   phi1 = mx1(m) - pi*3.0/2.0 ; theta = mx3(m) - pi/2.0 ; phi2 = 0d0
-   IF(mYY(m) == 2) THEN
-      CALL yin2yang(mx1(m),mx3(m),lr,cr)
-      phi1 = lr - pi*3.0/2.0 ; theta = cr - pi/2.0
-   END IF
+   phi1 = lr - pi*3.0/2.0 ; theta = cr - pi/2.0 ; phi2 = 0d0
 
    !Rotate fse with a single rotation 
    !Transform Euler angles into direction cosine matrix
@@ -772,12 +699,7 @@
    acs1(2,3)=-SIN(theta)*COS(phi1)
    acs1(3,3)=COS(theta)
 
-   fse1(:,:) = Fij(:,:,m)
-   Fij(:,:,m) = 0d0
-
-   DO j=1,3; DO k=1,3; DO p=1,3; DO q=1,3
-      Fij(j,k,m) = Fij(j,k,m) + acs1(j,p)*acs1(k,q)*fse1(p,q)
-   END DO; END DO; END DO; END DO
+   ag%fse = MATMUL(acs1,MATMUL(ag%fse,TRANSPOSE(acs1)))
 
    !Rotate crystals with 2 separate rotations
    IF(fsemod == 0 .AND. texmod == 0) THEN
@@ -801,15 +723,10 @@
    CALL rot3D(r1,r2,b,angle01)
 
    DO i=1,2
-
-      IF(.NOT. ALLOCATED(fab(i,m)%b) .AND. i == 2 .AND. rocktype(m) /= 1) CYCLE
-      CALL fab_get(i,m,qm,fmk)
-      CALL fab_rotate(size,r2,qm)
-      CALL fab_put(i,m,qm,fmk)
-   
+      IF(i == 2 .AND. rt /= 1) CYCLE
+      CALL fab_rotate(size,r2,ag%fab%q(1,1,i))
    END DO
 
    END IF
 
    END SUBROUTINE rottensor
-

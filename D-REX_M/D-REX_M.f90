@@ -54,8 +54,8 @@
    IMPLICIT NONE
 
    CHARACTER (500) :: input_dir,output_dir
-   INTEGER :: m,t,ncyc,ncyc1,ncyc2,ndt,nfile !! loop counters
-   DOUBLE PRECISION :: wtime,wtime0,wtime1,wtime2,wtimet
+   INTEGER :: ip,ip1,n !! part of the run, first part with deformation, last file of a part
+   DOUBLE PRECISION :: wtime,wtime0,wtime1,wtime2
 
    !M3E!!!!!!!!!!!!!!!!!!!!!
    integer :: errMPI,rankMPI
@@ -83,164 +83,79 @@
       write(*,*)
    endif
 
-!!! Read input file and initialization
+!!! Read input file and initialization. The files of the last part of the run are loaded here
    CALL init0(input_dir,output_dir)
 
-!!! First advect backward and save position and rocktype
-   CALL backwardadvectionmain(input_dir)
-
-!!! Memory needed by the fabrics, now that the path of each aggregate is known
-   CALL fabric_memory
-
-!!! Set fossil fabric after backward advection
-   IF(fossilfabric == 1) CALL set_fossil_fabric
-
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! MAIN LOOP: now move forward and compute FSE and LPO !!!
+!!! BACKWARD RUN: only if the run is divided in parts   !!!
+!!! (see timeinterp.f90). Position and rocktype of the  !!!
+!!! aggregates at the start of each part                !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-   if ( rankMPI .eq. 1 ) then
-      write(*,"(a)") '********************************************************'
-      write(*,"(a)") '********************************************************'
-      write(*,*)
-      write(*,"(a)") ' STARTING THE MAIN LOOP WITH FORWARD ADVECTION AND LPO CALCULATION'
-      write(*,*)
-      write(*,'(a,i0)') ' Number of input files to be processed = ',tnum
-      write(*,*)
-      write(*,"(a)") '--------------------------------------------------------'
-      write(*,*)
-   endif
-
-   call MPI_Barrier(MPI_COMM_WORLD,errMPI)
-   wtime2 = MPI_Wtime()
-
-   ncyc = 0 ; ncyc1 = 0 ; ncyc2 = 0 ; nfile = 0
-   DO t = Tinit , Tend , Tstep 
-
-!!! Load file with velocity,P,T,Fd fields
-   CALL load_time(t,input_dir)
-
-!!! Assign rocktype at first cycle 
-   IF(1==0 .AND. ncyc == 0) THEN
-
-      DO m = 1, marknum
-
-         IF(rocktype(m) < 10) CALL rocktypecheck(m)
-      
-      END DO
-
-   END IF
-
-   if ( rankMPI .eq. 1 ) then
-      write(*,'(a,i0)') ' CALCULATE LPO FOR FILE NUMBER ',t
-      write(*,*)
-   endif
-
-   IF(Tinit == Tend) THEN
-      timemax = timesum + timemax
-   ELSE
-      timemax = -1.0
-   END IF
-
    call MPI_Barrier(MPI_COMM_WORLD,errMPI)
    wtime1 = MPI_Wtime()
 
-   ndt = 0 !Number of sub-timesteps
+   ip1 = 1
+   DO ip = npart, 2, -1
+      CALL load_part(ip,input_dir)
+      CALL backward_part(ip,n)
+      !Stop if all the aggregates have already reached strainmax: the previous files have no effect
+      IF(n == 0) THEN
+         ip1 = ip
+         EXIT
+      END IF
+   END DO
 
-   nfile = nfile + 1 !Update number of input file since last output file
-
-15 ncyc  = ncyc  + 1 !Update number of cycles since the start of the forward run                       
-   ncyc1 = ncyc1 + 1 !Update number of cycles since the start of this input file                        
-   ncyc2 = ncyc2 + 1 !Update number of cycles since last output file  
-
-   ndt = ndt + 1
-
-!!! Velocity, temperature, pressure and Fd fields during this cycle (mean over the cycle, see timeinterp.f90)
-   CALL set_fields(ndt)
-
-   IF(ncyc1 == 1 .AND. Tinit .NE. Tend) timesum = timesum - dt0 !Start of the time interval of this input file
-   timesum = timesum + dt
-   IF(ndt == numdt .AND. Tinit == Tend) timesum = timemax
-
-!!! Steady-state flow (works when Tinit = Tend and timemax > 0 in input.dat)
-   IF(Tinit == Tend .AND. timesum < timemax) THEN
-      if ( rankMPI .eq. 1 ) then
-         write(*,'(a,i0,a)') ' Start cycle ',ncyc,', steady-state flow'
-         write(*,*)
-         write(*,'(a,1es13.6,a,1es13.6,a,1es13.6)') '    Current time = ',timesum,           &
-         &                                          ' , Final time = ',timemax,              &
-         &                                          ' , Time to end = ',timemax-timesum
-         write(*,*)
-      endif
-   ELSE
-      if ( rankMPI .eq. 1 ) then
-         write(*,'(a,i0)') ' Start cycle ',ncyc1
-         write(*,*)
-         write(*,'(a,1es13.6,a,1es13.6)') '    Timestep = ',dt,' Timesum = ',timesum
-         write(*,*)
-      endif
-   END IF
-
-   ! 2D model forward advection + LPO
-   IF(dimensions == 2) CALL forwardLPOadvection2D(ncyc)
-
-   ! 3D model forward advection + LPO
-   IF(dimensions == 3) CALL forwardLPOadvection3D(ncyc)
-
-   ! Print cycle
-   if ( rankMPI .eq. 1 ) then
-      OPEN(19,file='cycle.txt',access = 'append')
-      write(19,'(i5)') ncyc1
-      CLOSE(19)
-   endif
-
-   call MPI_Barrier(MPI_COMM_WORLD,errMPI)
-   wtimet = MPI_Wtime() - wtime1
-   if ( rankMPI .eq. 1 ) then
-      write(*,'(a,i0,a,i0,a,1f10.2,a)') ' INPUT FILE ',t,', CYCLE ',ncyc1,' OK (',wtimet,' sec)'
-      write(*,*)
-      write(*,"(a)") '--------------------------------------------------------'
+   wtime2 = MPI_Wtime() - wtime1
+   if ( rankMPI .eq. 1 .and. npart > 1 ) then
+      write(*,'(a,1f10.2,a)') ' BACKWARD ADVECTION OK! (',wtime2,' sec)'
       write(*,*)
    endif
-   
-!!! Check if advection timestep smaller than timestep input file
-   !IF(Tinit < Tend .AND. ndt < numdt) THEN
-   IF(ndt < numdt) THEN
-      GOTO 15
-   END IF
 
-!!! Output: compute elastic tensor and save infos into hdf5 format
-   IF( (Tinit == Tend .AND. ncyc2 == OutputStep) .OR. (Tinit .NE. Tend .AND. (nfile == OutputStep .OR. t == Tend)) .OR. timesum == timemax) THEN
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! MAIN LOOP: path, FSE and LPO of the aggregates      !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+   DO ip = ip1, npart
 
-!!! Apply the strain increments not yet added to the fabrics
-      CALL strain_flush_all
+!!! Files and cycles of this part
+      CALL load_part(ip,input_dir)
 
-!!! Set fossil fabric after forward advection
-      IF(((Tinit .NE. Tend .AND. t == Tend) .OR. timesum == timemax) .AND. fossilfabric == 2) CALL set_fossil_fabric
+      n = pfile(2,ip)
+      IF(ip == ip1) CALL time_table
+      if ( rankMPI .eq. 1 ) then
+         write(*,"(a)") '--------------------------------------------------------'
+         write(*,*)
+         write(*,'(a,i0,a,i0,a,i0,a)') ' CALCULATE LPO FOR FILES ',Tinit+(pfile(1,ip)-1)*Tstep,' - ',Tinit+(n-1)*Tstep, &
+                                       ' (',ncyc,' cycles)'
+         write(*,*)
+      endif
 
-!!! Temperature and pressure at the time of the output, needed by the elastic tensors
-      CALL set_fields_end
+!!! Deformation of all the aggregates during this part, and elastic tensors if there is an output at its end
+      CALL compute_part(ip,ip == ip1,fout(n),ip == npart)
 
-      CALL stifftenzsave_mpi(t,output_dir,ncyc2)
+      call MPI_Barrier(MPI_COMM_WORLD,errMPI)
+      wtime2 = MPI_Wtime() - wtime1
+      if ( rankMPI .eq. 1 ) then
+         write(*,'(a,1f10.2,a)') ' LPO OK (',wtime2,' sec since the end of the initialization)'
+         write(*,*)
+      endif
 
-      if(Tinit .NE. Tend .AND. nfile == OutputStep) nfile = 0
-      if(Tinit == Tend .AND. ncyc2 == OutputStep) ncyc2 = 0
+!!! The memory of the files is not needed anymore, and the output needs some memory
+      IF(ip == npart) CALL free_memory
 
-   END IF
-
-!!! Steady-state flow (works when Tinit = Tend and timemax > 0 in input.dat) 
-   IF(Tinit == Tend .AND. timesum < timemax) THEN
-      GOTO 15
-   END IF
-
-   ncyc1 = 0
+!!! Output: save the aggregates in hdf5 format
+      IF(fout(n)) THEN
+         dt = cyc(ncyc)%dt
+         timesum = ftime(n)
+         CALL stifftenzsave_mpi(Tinit+(n-1)*Tstep,output_dir)
+      END IF
 
    END DO
 
    call MPI_Barrier(MPI_COMM_WORLD,errMPI)
-   wtimet = MPI_Wtime() - wtime2
+   wtime2 = MPI_Wtime() - wtime1
    if ( rankMPI .eq. 1 ) then
       write(*,*)
-      write(*,'(a,1f10.2,a,i0)') ' END OF FORWARD RUN (',wtimet,' sec), TOTAL NUMBER OF CYCLES: ',ncyc
+      write(*,'(a,1f10.2,a,i0)') ' END OF FORWARD RUN (',wtime2,' sec), TOTAL NUMBER OF CYCLES: ',SUM(fcycles)
       write(*,*)
    endif
 
@@ -272,815 +187,255 @@
 
    END PROGRAM DREX_M  
 
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! Check if rocktype of aggregates is changing and reset it   !!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! subroutine BACKWARD_PART, path of the aggregates during part ip of the !!!
+!!! run. The state at its start is that at the end of part ip-1            !!!
+!!! nactive = number of aggregates that have not reached strainmax         !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE resetfabric(m)
+   SUBROUTINE backward_part(ip,nactive)
 
    USE comvar
-   USE fabstore
-   USE omp_lib
+   USE pathline
 
    IMPLICIT NONE
 
-   INTEGER :: m
-
-   ! Reset aggregate's LPO that experience phase transformation
-   IF(texmod == 0) THEN
-      IF(fsemod == 0) CALL fab_reset(m)
-      !!! Uncomment next line to reset also FSE
-      !Fij(:,:,m) = 0d0 ; Fij(1,1,m) = 1d0 ; Fij(2,2,m) = 1d0 ; Fij(3,3,m) = 1d0
-   ELSE
-      !Fij(:,:,m) = 0d0 ; Fij(1,1,m) = 1d0 ; Fij(2,2,m) = 1d0 ; Fij(3,3,m) = 1d0
-   END IF
-
-   RETURN
- 
-   END SUBROUTINE resetfabric    
-   
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! Check if rocktype of aggregates is changing and reset it   !!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE rocktypecheck(m)
-
-   USE comvar
-   USE omp_lib
-
-   IMPLICIT NONE
-
-   INTEGER :: m
-   DOUBLE PRECISION :: mtk,mpgpa
-
-   IF(ptmod == 2) THEN
-
-      CALL rhopt(m,mtk,mpgpa)
-
-      IF(rho(m) > 3000) rocktype(m) = 1
-      IF(rho(m) > 3650) rocktype(m) = 2
-      IF(rho(m) > 3870) rocktype(m) = 3
-      IF(rho(m) > 4150) rocktype(m) = 4
-         
-      IF(mtk < 300) rocktype(m) = rocktype(m) + 100
-
-      !Brd -> pPv (Oganov and Ono, Nature, 2004)
-      IF(rocktype(m) == 4 .AND. mpgpa > 98.7+9.56d-3*mtk) rocktype(m) = 5
-      !Brd <- pPv
-      IF(rocktype(m) == 5 .AND. mpgpa < 98.7+9.56d-3*mtk) rocktype(m) = 4
-
-   ELSE
-         
-      ! Assign rocktype
-      IF(mx2(m) > minx2(1) .AND. mx2(m) <= maxx2(1)) rocktype(m) = 1 ! Upper mantle (Ol + Ens)
-      IF(mx2(m) > minx2(2) .AND. mx2(m) <= maxx2(2)) rocktype(m) = 2 ! Transition Zone (Wd + Grt)
-      IF(mx2(m) > minx2(3) .AND. mx2(m) <= maxx2(3)) rocktype(m) = 3 ! Transition Zone (Rw + Grt)
-      IF(mx2(m) > minx2(4) .AND. mx2(m) <= maxx2(4)) rocktype(m) = 4 ! Lower mantle (Pv + MgO)
-
-   END IF
-   
-   RETURN
- 
-   END SUBROUTINE rocktypecheck
-   
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! Advect backward in time aggregates
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE backwardadvectionmain(input_dir)
-
-   USE comvar
-   USE timeinterp
-   USE omp_lib
-
-   IMPLICIT NONE
-
-   !M3E!!!!!!!!!!!!
    include 'mpif.h'
-   !M3E!!!!!!!!!!!!
 
-   CHARACTER (500) :: input_dir
-   INTEGER :: m,ncyc,ncyc1,ncyc2,t,ndt !! loop counters
-   INTEGER :: tid,i1,i2,i3,numstrainmax,numstrainmax_sum
-   DOUBLE PRECISION :: wtime0,wtime1,wtime2,timeback,fractdisl,x1m,x2m,x3m
-   ! x1m,x2m,x3m: middle of the path of an aggregate during the cycle
-   !M3E!!!!!!!!!!!!!!!!!!!!!
-   integer :: rankMPI,errMPI
-   !M3E!!!!!!!!!!!!!!!!!!!!!
-
-   !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-   ! Get MPI info
-   call MPI_COMM_RANK(MPI_COMM_WORLD,rankMPI,errMPI)
-   rankMPI = rankMPI + 1
-   !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   ncyc = ncycmax ; ncyc1 = 0 ; ncyc2 = 0
-   call MPI_Barrier(MPI_COMM_WORLD,errMPI)
-   wtime0 = MPI_Wtime()
-   timeback = 0d0
-
-   if ( rankMPI .eq. 1 ) then
-      write(*,"(a)") '********************************************************'
-      write(*,"(a)") '********************************************************'
-      write(*,*)
-      write(*,'(a,i0)') ' BACKWARD ADVECTION'
-      write(*,*)
-      write(*,'(a,i0)') ' Number of input files to be processed = ',tnum
-      write(*,*)
-   endif
-
-   !Reset cumulated strain and time
-   max_strain = 0d0
-
-!!! Main loop
-   DO t = Tend, Tinit , -Tstep 
-
-   call MPI_Barrier(MPI_COMM_WORLD,errMPI)
-   wtime1 = MPI_Wtime()
-
-!!! Load file with velocity components
-   CALL load_time(t,input_dir)
-
-   IF(Tinit == Tend) THEN
-      timeback = timesum + timemax
-   ELSE
-      !Initialize backward time
-      IF(t==Tend) timeback=timesum
-   END IF
-
-   if ( rankMPI .eq. 1 ) then
-      write(*,'(a,1es13.6)') ' Timesum = ',timesum
-      write(*,*)
-   endif
-
-   ndt = 0
-
-15 ncyc  = ncyc  - 1 !Update number of cycles since the start of the backward run, reversed             
-   ncyc1 = ncyc1 + 1 !Update number of cycles since the start of this input file                        
-   ncyc2 = ncyc2 + 1 !Update number of cycles since the start of the backward run                       
-
-   ndt = ndt + 1
-
-!!! Velocity, temperature, pressure and Fd fields during this cycle, the same as in the forward run. The backward run
-!!! starts from the last cycle of the file
-   CALL set_fields(numdt-ndt+1)
-
-   timeback = timeback - dt
-
-   if ( rankMPI .eq. 1 ) then
-      if(ncyc < 1) then      
-         write(*,'(a,i0,a)') ' ncyc = ',ncyc,' < 1'                   
-         stop
-      end if
-   end if
-
-!!! Steady-state flow (works when Tinit = Tend and timemax > 0 in input.dat)
-   IF(Tinit == Tend .AND. timesum < timeback) THEN
-      if ( rankMPI .eq. 1 ) then
-         write(*,'(a,i0,a)') ' Start cycle ',ncyc-1,', steady-state flow'
-         write(*,*)
-         write(*,'(a,1es13.6,a,1es13.6,a,1es13.6)') '    Starting time = ',timesum,          &
-         &                                          ' , Current time = ',timeback,        &
-         &                                          ' , Time to end = ',timeback-timesum
-         write(*,*)
-      endif
-   ELSE
-      if ( rankMPI .eq. 1 ) then
-         write(*,'(a,i0)') ' Start cycle ',ncyc1
-         write(*,*)
-         write(*,'(a,1es13.6,a,1es13.6)') '    Timestep = ',dt,' Timesum = ',timeback
-         write(*,*)
-      endif
-   END IF
-
-   ! Print cycle
-   if ( rankMPI .eq. 1 ) then
-      OPEN(19,file='cycle.txt',access = 'append')
-      write(19,'(i5)') ncyc1
-      CLOSE(19)
-   endif
-
-   dt = -dt !Reverse time for backward advection
-
-   ! 2D model
-   IF(dimensions == 2) THEN
-
-!!! Advection of tracers
-   !$omp parallel do &
-   !$omp schedule(dynamic,16) &
-   !$omp shared(mx1,mx2,mx123,mrtYY,mYY,X1,X2,Ui,Tk,Pa,Fij,rocktype,rho,td_rho,max_strain) &
-   !$omp private(m) &
-   !$omp firstprivate(marknum,dt,size,size3,fabrictransformmod,ptmod,cartspher,Xol,minx2,maxx2,strainmax,ncyc) &
-   !$omp firstprivate(nx1,nx2,x1min,x2min,x1max,x2max,x1periodic,x2periodic)
-   DO m = 1 , marknum
- 
-      IF(rocktype(m) < 100) THEN
-
-!!! Advection of tracers
-
-         CALL advection2D(m)
-
-!!! Aggregate transformation
-
-         IF(fabrictransformmod > 0 .AND. rocktype(m)<10) CALL rocktypecheck(m)
- 
-         CALL save_position(m,ncyc)
-         mrtYY(m,ncyc,1) = INT(rocktype(m),1)
-
-      END IF
-
-   END DO
-   !$omp end parallel do
-
-   !$omp parallel do & 
-   !$omp schedule(dynamic,16) &
-   !$omp shared(mx1,mx2,mx123,mrtYY,X1,X2,Ui,Fd,Fij,e,l,epsnot,rocktype,rho,fractdislrock,max_strain) &
-   !$omp private(tid,m,i1,i2,x1m,x2m,fractdisl) &    
-   !$omp firstprivate(marknum,dt,size,size3,alt,lambda,Xol,Mob,chi,tau,stressexp,strainmax,ncyc) &
-   !$omp firstprivate(fsemod,fractdislmod,uppermantlemod,x1min,x2min,x1max,x2max,nx1,nx2)
-   DO m = 1 , marknum
- 
-!!! Compute LPO/FSE only for aggregates in the domain .OR. for upper mantle aggregates only
-
-      IF((uppermantlemod == 0 .AND. rocktype(m) < 10) .OR. (uppermantlemod > 0 .AND. rocktype(m) == 1)) THEN
-
-!!! Step 1: middle of the path of the aggregate during this cycle. After the backward advection the aggregate is at the
-!!! start of the cycle, and here dt < 0
-
-         CALL midpoint2D(mx1(m),mx2(m),-dt,x1m,x2m)
-
-!!! Step 2: cell that contains the mid-point (its upper left node)
-
-         CALL upperleft2D(x1m,x2m,i1,i2)
-
-!!! Step 3: velocity gradient tensor at the mid-point, from the velocity at the nodes of the cell
-
-         tid =  OMP_GET_THREAD_NUM()*tpad + 1
-
-         CALL gradientcalc2D(tid,x1m,x2m,i1,i2)
-         IF(epsnot(tid) == 0) THEN
-             write(*,'(a,i10,2f10.3)') ' No strain rate for marker ',m,mx1(m),mx2(m)
-             GOTO 50
-         END IF
-
-!!! Step 4: fraction of deformation accomodated by dislocation creep/anisotropic phase at the mid-point
-
-         fractdisl = 1d0
-         !Scaling factor for deformation accommodated by dislocation creep
-         IF(fractdislmod > 0) CALL disldiff2D(m,x1m,x2m,i1,i2,fractdisl)
-
-!!! Step 5: update cumulative disl. creep strain and check if higher than threshold strain max
-      
-         max_strain(m) = max_strain(m) - dt*epsnot(tid)*fractdisl
-         IF(max_strain(m) >= strainmax) THEN
-            rocktype(m) = rocktype(m) + 100
-            IF(trajmode == 0) THEN
-               mx123(m,1:ncyc,1) = REAL(mx1(m),4)
-               mx123(m,1:ncyc,2) = REAL(mx2(m),4)
-            END IF
-            mrtYY(m,1:ncyc,1) = INT(rocktype(m),1)
-         END IF
-
-50    END IF
-
-   END DO
-   !$omp end parallel do
-
-   ! 3D model
-   ELSE
-
-!!! Advection of tracers
-   !$omp parallel do & 
-   !$omp schedule(dynamic,16) &
-   !$omp shared(mx1,mx2,mx3,mx123,mrtYY,mYY,X1,X2,X3,Ui,Tk,Pa,Fij,rocktype,rho,td_rho,max_strain) &
-   !$omp private(m) &    
-   !$omp firstprivate(marknum,dt,size,size3,fabrictransformmod,ptmod,cartspher,Xol,minx2,maxx2,strainmax,ncyc) &
-   !$omp firstprivate(nx1,nx2,nx3,x1min,x2min,x3min,x1max,x2max,x3max,x1periodic,x2periodic,x3periodic)
-   DO m = 1 , marknum
- 
-      IF(rocktype(m) < 100) THEN
-
-!!! Advection of tracers
-
-         CALL advection(m)
-
-!!! Aggregate transformation
-      
-         IF(fabrictransformmod > 0 .AND. rocktype(m)<10) CALL rocktypecheck(m)
- 
-         CALL save_position(m,ncyc)
-         mrtYY(m,ncyc,1) = INT(rocktype(m),1)
-         IF(yinyang == 2) mrtYY(m,ncyc,2) = INT(mYY(m),1)
-
-      END IF
-
-   END DO
-   !$omp end parallel do
-
-   !$omp parallel do & 
-   !$omp schedule(dynamic,16) &
-   !$omp shared(mx1,mx2,mx3,mx123,mrtYY,mYY,X1,X2,X3,Ui,Fd,epsnot,rocktype,max_strain) &
-   !$omp private(tid,m,i1,i2,i3,x1m,x2m,x3m,fractdisl) &    
-   !$omp firstprivate(marknum,dt,strainmax,ncyc) &
-   !$omp firstprivate(fsemod,fractdislmod,uppermantlemod,x1min,x2min,x3min,x1max,x2max,x3max,nx1,nx2,nx3)
-   DO m = 1 , marknum
-
-!!! Compute LPO/FSE only for aggregates in the domain .OR. for upper mantle aggregates only
-
-      IF((uppermantlemod == 0 .AND. rocktype(m) < 10) .OR. (uppermantlemod > 0 .AND. rocktype(m) == 1)) THEN
-
-!!! Step 1: middle of the path of the aggregate during this cycle. After the backward advection the aggregate is at the
-!!! start of the cycle, and here dt < 0
-
-         CALL midpoint(mx1(m),mx2(m),mx3(m),mYY(m),-dt,x1m,x2m,x3m)
-
-!!! Step 2: cell that contains the mid-point (its upper left node)
-
-         CALL upperleft(x1m,x2m,x3m,i1,i2,i3)
-
-!!! Step 3: velocity gradient tensor at the mid-point, from the velocity at the nodes of the cell
-
-         tid =  OMP_GET_THREAD_NUM()*tpad + 1
-
-         CALL gradientcalc(tid,x1m,x2m,x3m,i1,i2,i3,mYY(m))
-         IF(epsnot(tid) == 0) THEN
-             write(*,'(a,i10,3f10.3)') ' No strain rate for marker ',m,mx1(m),mx2(m),mx3(m)
-             GOTO 60
-         END IF
-
-!!! Step 4: fraction of deformation accomodated by dislocation creep/anisotropic phase at the mid-point
-
-         fractdisl = 1d0
-         !Scaling factor for deformation accommodated by dislocation creep
-         IF(fractdislmod > 0) CALL disldiff(m,x1m,x2m,x3m,i1,i2,i3,fractdisl)
-
-!!! Step 5: update cumulative disl. creep strain and check if higher than threshold strain max
-      
-         max_strain(m) = max_strain(m) - dt*epsnot(tid)*fractdisl
-
-!!! Deactivate aggregate that has cumulated enough deformation
-         IF(max_strain(m) >= strainmax) THEN
-            rocktype(m) = rocktype(m) + 100
-            IF(trajmode == 0) THEN
-               mx123(m,1:ncyc,1) = REAL(mx1(m),4)
-               mx123(m,1:ncyc,2) = REAL(mx2(m),4)
-               mx123(m,1:ncyc,3) = REAL(mx3(m),4)
-            END IF
-            mrtYY(m,1:ncyc,1) = INT(rocktype(m),1)
-            IF(yinyang == 2) mrtYY(m,1:ncyc,2) = INT(mYY(m),1)
-         END IF
-
-60    END IF
-
-   END DO
-   !$omp end parallel do
-
-   END IF
-
-   dt = -dt
-
-   call MPI_Barrier(MPI_COMM_WORLD,errMPI)
-   wtime2 = MPI_Wtime() - wtime1
-   if ( rankMPI .eq. 1 ) then
-      write(*,'(a,1f8.2,a)') '    Advection ok (',wtime2,' sec)'
-      write(*,*)
-   endif
-
-!!! Check number of markers with max_strain >= strainmax 
-   numstrainmax = 0
-   DO m = 1 , marknum
-      IF(max_strain(m) >= strainmax) numstrainmax = numstrainmax + 1
-   END DO
-   call MPI_Allreduce(numstrainmax, numstrainmax_sum, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, errMPI)
-
-   if ( rankMPI .eq. 1 ) then
-      write(*,'(a,i0)') '    Total number of aggregates that have reached strainmax = ',numstrainmax_sum
-      write(*,*)
-   endif
-
-!!! End backward run if all markers have cumulated enough deformation
-   IF(numstrainmax_sum == marknumtot) THEN
-      Tinit = t
-      GOTO 90
-   END IF
-
-!!! Advection timestep smaller than timestep input file
-   !IF(Tinit < Tend .AND. ndt < numdt) THEN
-   IF(ndt < numdt) THEN
-      GOTO 15 
-   END IF
-
-!!! Steady-state flow (works when Tinit = Tend and timemax > 0 in input.dat)
-   !IF(Tinit == Tend .AND. timesum < timeback) THEN
-   !   GOTO 15 
-   !END IF
-
-   ncyc1 = 0
-
-   END DO
-!!! End main loop
-
-90 wtime1 = MPI_Wtime() - wtime0
-   call MPI_Barrier(MPI_COMM_WORLD,errMPI)
-   if (rankMPI .eq. 1 ) then
-      if(ncyc2 .NE. ncycmax-1) then
-         write(*,'(a,i0,a,i0)') ' ncyc2 = ',ncyc2,' different from ncycmax - 1 =',ncycmax -1                   
-         stop
-      end if
-         
-      write(*,"(a)") '--------------------------------------------------------'
-      write(*,*)
-      write(*,'(a,1f10.2,a)') ' BACKWARD ADVECTION OK! (',wtime1,' sec)'
-      write(*,*)
-      write(*,'(a,i0)') ' TOTAL NUMBER OF CYCLES: ',ncyc2     
-      write(*,*)
-      write(*,"(a)") '********************************************************'
-      write(*,"(a)") '********************************************************'
-      write(*,*)
-   endif
-
-   RETURN
-
-   END SUBROUTINE backwardadvectionmain
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! Advect forward in time and compute LPO of aggregates
-!!!
-!!! One cycle of the forward run. The fields are constant during the cycle (see set_fields in timeinterp.f90). For each
-!!! aggregate, the velocity gradient and the fraction of dislocation creep are computed at the middle of its path, and
-!!! are used to deform the FSE and the fabric for the whole cycle. The path is the one saved during the backward run
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE forwardLPOadvection2D(ncyc)
-
-   USE comvar
-   USE omp_lib
-
-   IMPLICIT NONE
-
-   !M3E!!!!!!!!!!!!
-   include 'mpif.h'
-   !M3E!!!!!!!!!!!!
-
-   INTEGER :: i1,i2,m,tid,ncyc,rocktype_old
-   DOUBLE PRECISION :: wtime,fractdisl,x1m,x2m
-   ! x1m,x2m: middle of the path of an aggregate during the cycle
-   !M3E!!!!!!!!!!!!!!!!!!!!!
-   integer :: errMPI,rankMPI
-   !M3E!!!!!!!!!!!!!!!!!!!!!
-
-   !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-   ! Get MPI info
-   call MPI_COMM_RANK(MPI_COMM_WORLD,rankMPI,errMPI)
-   rankMPI = rankMPI + 1
-   !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   call MPI_Barrier(MPI_COMM_WORLD,errMPI)
-   wtime = MPI_Wtime()
-
-   !$omp parallel do & 
-   !$omp schedule(dynamic,16) &
-   !$omp shared(mx1,mx2,mx123,mrtYY,X1,X2,Ui,Fd,Fij,e,l,epsnot) &
-   !$omp shared(rocktype,rho,fractdislrock) &
-   !$omp private(tid,m,i1,i2,x1m,x2m,fractdisl,rocktype_old) &    
-   !$omp firstprivate(marknum,dt,size,size3,alt,lambda,Xol,Mob,chi,tau,stressexp,ncyc) &
-   !$omp firstprivate(fsemod,fabrictransformmod,fractdislmod,uppermantlemod,x1min,x2min,x1max,x2max,nx1,nx2)
-   DO m = 1 , marknum
- 
-!!! Compute LPO/FSE only for aggregates in the domain .OR. for upper mantle aggregates only
-
-      IF((uppermantlemod == 0 .AND. rocktype(m) < 10) .OR. (uppermantlemod > 0 .AND. rocktype(m) == 1)) THEN
-
-!!! Step 1: middle of the path of the aggregate during this cycle
-
-         CALL midpoint2D(mx1(m),mx2(m),dt,x1m,x2m)
-
-!!! Step 2: cell that contains the mid-point (its upper left node)
-
-         CALL upperleft2D(x1m,x2m,i1,i2)
-
-!!! Step 3: velocity gradient tensor at the mid-point, from the velocity at the nodes of the cell
-
-         tid =  OMP_GET_THREAD_NUM()*tpad + 1
-
-         CALL gradientcalc2D(tid,x1m,x2m,i1,i2)
-         IF(epsnot(tid) == 0) THEN
-             write(*,'(a,i10,2f10.3)') ' No strain rate for marker ',m,mx1(m),mx2(m)
-             GOTO 50
-         END IF
-
-!!! Step 4: fraction of deformation accomodated by dislocation creep/anisotropic phase at the mid-point
-
-         fractdisl = 1d0
-         !Scaling factor for deformation accommodated by dislocation creep
-         IF(fractdislmod > 0) CALL disldiff2D(m,x1m,x2m,i1,i2,fractdisl)
-
-!!! Step 5: deform the FSE and the fabric with this velocity gradient, constant during the cycle
-      
-         CALL strain(tid,m,fractdisl)
-
-50    END IF
-
-!!! Step 6: small strain increments are accumulated and not yet applied to the fabric. If the rocktype changes at the end
-!!! of this cycle, apply them now with the present rocktype
-      IF(INT(mrtYY(m,ncyc+1,1)) /= rocktype(m)) CALL strain_flush(m)
-
-!!! Step 7: position and rocktype at the end of the cycle, saved during the backward run
-      CALL next_position(m,ncyc)
-      rocktype(m) = INT(mrtYY(m,ncyc+1,1))
-!!! Step 8: reset the fabric if the aggregate has changed phase
-      IF(fabrictransformmod == 2 .AND. mrtYY(m,ncyc,1) .NE. mrtYY(m,ncyc+1,1)) CALL resetfabric(m)
-
-   END DO
-   !$omp end parallel do
-
-   call MPI_Barrier(MPI_COMM_WORLD,errMPI)
-   wtime = MPI_Wtime() - wtime
-
-   if ( rankMPI .eq. 1 ) then
-      write(*,'(a,1f8.2,a)') '    LPO calculation ok (',wtime,' sec)'
-      write(*,*)
-   endif
-
-   RETURN
-
-   END SUBROUTINE forwardLPOadvection2D
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! Advect forward in time and compute LPO of aggregates
-!!!
-!!! One cycle of the forward run. The fields are constant during the cycle (see set_fields in timeinterp.f90). For each
-!!! aggregate, the velocity gradient and the fraction of dislocation creep are computed at the middle of its path, and
-!!! are used to deform the FSE and the fabric for the whole cycle. The path is the one saved during the backward run
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE forwardLPOadvection3D(ncyc)
-
-   USE comvar
-   USE omp_lib
-
-   IMPLICIT NONE
-
-   !M3E!!!!!!!!!!!!
-   include 'mpif.h'
-   !M3E!!!!!!!!!!!!
-
-   INTEGER :: i1,i2,i3,m,tid,ncyc,rocktype_old
-   DOUBLE PRECISION :: wtime,fractdisl,x1m,x2m,x3m
-   ! x1m,x2m,x3m: middle of the path of an aggregate during the cycle
-   !M3E!!!!!!!!!!!!!!!!!!!!!
-   integer :: errMPI,rankMPI
-   !M3E!!!!!!!!!!!!!!!!!!!!!
-
-   !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-   ! Get MPI info
-   call MPI_COMM_RANK(MPI_COMM_WORLD,rankMPI,errMPI)
-   rankMPI = rankMPI + 1
-   !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   call MPI_Barrier(MPI_COMM_WORLD,errMPI)
-   wtime = MPI_Wtime()
-
-   !$omp parallel do & 
-   !$omp schedule(dynamic,16) &
-   !$omp shared(mx1,mx2,mx3,mx123,mrtYY,mYY,X1,X2,X3,Ui,Fd,Fij,e,l,epsnot) &
-   !$omp shared(rocktype,rho,fractdislrock) &
-   !$omp private(tid,m,i1,i2,i3,x1m,x2m,x3m,fractdisl,rocktype_old) &    
-   !$omp firstprivate(marknum,timesum,dt,size,size3,alt,lambda,Xol,Mob,chi,tau,stressexp,ncyc) &
-   !$omp firstprivate(fsemod,fabrictransformmod,fractdislmod,uppermantlemod,x1min,x2min,x3min,x1max,x2max,x3max,nx1,nx2,nx3)
-   DO m = 1 , marknum
-
-!!! Compute LPO/FSE only for aggregates in the domain .OR. for upper mantle aggregates only
-
-      IF((uppermantlemod == 0 .AND. rocktype(m) < 10) .OR. (uppermantlemod > 0 .AND. rocktype(m) == 1)) THEN
-
-!!! Step 1: middle of the path of the aggregate during this cycle
-
-         CALL midpoint(mx1(m),mx2(m),mx3(m),mYY(m),dt,x1m,x2m,x3m)
-
-!!! Step 2: cell that contains the mid-point (its upper left node)
-
-         CALL upperleft(x1m,x2m,x3m,i1,i2,i3)
-
-!!! Step 3: velocity gradient tensor at the mid-point, from the velocity at the nodes of the cell
-
-         tid =  OMP_GET_THREAD_NUM()*tpad + 1
-
-         CALL gradientcalc(tid,x1m,x2m,x3m,i1,i2,i3,mYY(m))
-         IF(epsnot(tid) == 0) THEN
-             write(*,'(a,i10,3f10.3)') ' No strain rate for marker ',m,mx1(m),mx2(m),mx3(m)
-             GOTO 50
-         END IF
-
-!!! Step 4: fraction of deformation accomodated by dislocation creep/anisotropic phase at the mid-point
-
-         fractdisl = 1d0
-         !Scaling factor for deformation accommodated by dislocation creep
-         IF(fractdislmod > 0) CALL disldiff(m,x1m,x2m,x3m,i1,i2,i3,fractdisl)
-
-!!! Step 5: deform the FSE and the fabric with this velocity gradient, constant during the cycle
-
-         CALL strain(tid,m,fractdisl)
-
-50    END IF
-
-!!! Step 6: small strain increments are accumulated and not yet applied to the fabric. If the rocktype changes at the end
-!!! of this cycle, apply them now with the present rocktype
-      IF(INT(mrtYY(m,ncyc+1,1)) /= rocktype(m)) CALL strain_flush(m)
-
-!!! Step 7: position and rocktype at the end of the cycle, saved during the backward run
-      CALL next_position(m,ncyc)
-      IF(yinyang == 2) mYY(m) = INT(mrtYY(m,ncyc+1,2))
-      rocktype(m) = INT(mrtYY(m,ncyc+1,1))
-!!! Step 8: reset the fabric if the aggregate has changed phase
-      IF(fabrictransformmod == 2 .AND. mrtYY(m,ncyc,1) .NE. mrtYY(m,ncyc+1,1)) CALL resetfabric(m)
-
-   END DO
-   !$omp end parallel do
-
-   call MPI_Barrier(MPI_COMM_WORLD,errMPI)
-   wtime = MPI_Wtime() - wtime
-   if ( rankMPI .eq. 1 ) then
-      write(*,'(a,1f8.2,a)') '    LPO calculation ok (',wtime,' sec)'
-      write(*,*)
-   endif
-
-   RETURN
-
-   END SUBROUTINE forwardLPOadvection3D
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! Update all fabrics with the accumulated strain increments   !!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE strain_flush_all
-
-   USE comvar
-
-   IMPLICIT NONE
-
-   INTEGER :: m
-
-   IF(fsemod > 0 .OR. texmod > 0) RETURN
-
-   !$omp parallel do schedule(dynamic,16) private(m)
-   DO m = 1 , marknum
-      CALL strain_flush(m)
-   END DO
-   !$omp end parallel do
-
-   END SUBROUTINE strain_flush_all
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! Save the position reached at cycle ncyc of the backward run !!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE save_position(m,ncyc)
-
-   USE comvar
-
-   IMPLICIT NONE
-
-   INTEGER, INTENT(IN) :: m,ncyc
-   INTEGER :: k
-   INTEGER(8) :: i,d,np
-   DOUBLE PRECISION :: x(3),stp(3)
-
-   x = (/ mx1(m),mx2(m),mx3(m) /)
-
-   IF(trajmode == 0) THEN
-      DO k = 1, dimensions ; mx123(m,ncyc,k) = REAL(x(k),4) ; END DO
-      RETURN
-   END IF
-
-   stp = (/ x1stp,x2stp,x3stp /)
-
-   DO k = 1, dimensions
-
-      i = NINT(x(k)/stp(k)*16384d0,8)
-
-      IF(ncyc == ncycmax) THEN
-         mx123(m,1,k) = REAL(x(k),4)
-      ELSE
-         d = i - ipos(m,k)
-         !Aggregate that crossed a periodic boundary
-         IF(ABS(d) > 32767) THEN
-            np = 0
-            IF(k == 1 .AND. x1periodic > 0) np = (nx1-1)*16384_8
-            IF(k == 2 .AND. x2periodic > 0) np = (nx2-1)*16384_8
-            IF(k == 3 .AND. x3periodic > 0) np = (nx3-1)*16384_8
-            d = d - SIGN(np,d)
-            IF(ABS(d) > 32767) THEN
-               print *,'Displacement larger than 2 cells for aggregate',m,', set DREX_TRAJ=0'
-               STOP 1
-            END IF
-         END IF
-         mdx(m,ncyc,k) = INT(d,2)
-      END IF
-
-      ipos(m,k) = i
-
-   END DO
-
-   END SUBROUTINE save_position
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! Forward run: move from the position at cycle ncyc to that  !!!
-!!! at cycle ncyc+1                                            !!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE next_position(m,ncyc)
-
-   USE comvar
-
-   IMPLICIT NONE
-
-   INTEGER, INTENT(IN) :: m,ncyc
-   INTEGER :: k
-   DOUBLE PRECISION :: x(3),stp(3)
-
-   x = 0d0
-
-   IF(trajmode == 0) THEN
-
-      DO k = 1, dimensions ; x(k) = dble(mx123(m,ncyc+1,k)) ; END DO
-
-   ELSE
-
-      stp = (/ x1stp,x2stp,x3stp /)
-      DO k = 1, dimensions
-         ipos(m,k) = ipos(m,k) - mdx(m,ncyc,k)
-         x(k) = ipos(m,k)*stp(k)/16384d0
-      END DO
-
-      !Periodic boundaries (same units, so that the sum of the displacements remains exact)
-      IF(x1periodic > 0) CALL wrap(1,x1min,x1max,nx1)
-      IF(x2periodic > 0) CALL wrap(2,x2min,x2max,nx2)
-      IF(x3periodic > 0 .AND. dimensions == 3) CALL wrap(3,x3min,x3max,nx3)
-
-      !Final position without rounding
-      IF(ncyc+1 == ncycmax) THEN
-         DO k = 1, dimensions ; x(k) = dble(mx123(m,1,k)) ; END DO
-      END IF
-
-   END IF
-
-   mx1(m) = x(1) ; mx2(m) = x(2)
-   IF(dimensions == 3) mx3(m) = x(3)
+   INTEGER, INTENT(IN) :: ip
+   INTEGER, INTENT(OUT) :: nactive
+   INTEGER :: errMPI,n
+
+   n = 0
+   !$omp parallel reduction(+:n)
+   CALL backward_worker(n)
+   !$omp end parallel
+   call MPI_ALLREDUCE(n,nactive,1,MPI_INTEGER,MPI_SUM,MPI_COMM_WORLD,errMPI)
 
    CONTAINS
 
-      SUBROUTINE wrap(k,xmin,xmax,nx)
-      INTEGER, INTENT(IN) :: k,nx
-      DOUBLE PRECISION, INTENT(IN) :: xmin,xmax
-      IF(x(k) < xmin) ipos(m,k) = ipos(m,k) + (nx-1)*16384_8
-      IF(x(k) > xmax) ipos(m,k) = ipos(m,k) - (nx-1)*16384_8
-      x(k) = ipos(m,k)*stp(k)/16384d0
-      END SUBROUTINE wrap
+      !Each thread has its own variable p
+      SUBROUTINE backward_worker(n)
 
-   END SUBROUTINE next_position
+      INTEGER, INTENT(INOUT) :: n
 
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! Maximum memory of the fabrics: only the phases whose fabric !!
-!!! is modified along the path of an aggregate are allocated    !!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+      TYPE(pathtype) :: p
+      INTEGER :: m
 
-   SUBROUTINE fabric_memory
+      !$omp do schedule(dynamic,32)
+      DO m = 1, marknum
+         CALL get_state(m,ip,p)
+         CALL backward_path(p,.FALSE.)
+         CALL put_state(m,ip-1,p)
+         IF(p%rt < 100) n = n + 1
+      END DO
+      !$omp end do
+
+      END SUBROUTINE backward_worker
+
+   END SUBROUTINE backward_part
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! State of aggregate m (position, strain until the end of the run,       !!!
+!!! rocktype, grid) at the end of part ip                                  !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE get_state(m,ip,p)
 
    USE comvar
-   USE fabstore
+   USE pathline
+
+   IMPLICIT NONE
+
+   INTEGER, INTENT(IN) :: m,ip
+   TYPE(pathtype), INTENT(INOUT) :: p
+
+   IF(ALLOCATED(partx)) THEN
+      p%x = partx(1:3,m,ip) ; p%strain = partx(4,m,ip)
+      p%rt = partrt(1,m,ip) ; p%yy = partrt(2,m,ip)
+   ELSE
+      !Only one part: the state at its end is the final one
+      p%x = (/ mx1(m),mx2(m),mx3(m) /) ; p%strain = 0d0
+      p%rt = rocktype(m) ; p%yy = mYY(m)
+   END IF
+   p%db = mdb(m)
+
+   END SUBROUTINE get_state
+
+   SUBROUTINE put_state(m,ip,p)
+
+   USE comvar
+   USE pathline
+
+   IMPLICIT NONE
+
+   INTEGER, INTENT(IN) :: m,ip
+   TYPE(pathtype), INTENT(IN) :: p
+
+   partx(1:3,m,ip) = p%x ; partx(4,m,ip) = p%strain
+   partrt(1,m,ip) = INT(p%rt,2) ; partrt(2,m,ip) = INT(p%yy,2)
+
+   END SUBROUTINE put_state
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! subroutine COMPUTE_PART, deformation of the aggregates during part ip  !!!
+!!! of the run (the whole run if it is not divided)                        !!!
+!!!                                                                        !!!
+!!! Each thread takes an aggregate, computes its path, its fabric and its  !!!
+!!! elastic tensor, and then takes another one. In this way only the       !!!
+!!! results of all the aggregates are kept in memory, and not their paths  !!!
+!!! and fabrics. The computing time is also shorter, because all the data  !!!
+!!! of an aggregate remain in the cache of the processor                   !!!
+!!!                                                                        !!!
+!!! first, last = .TRUE. for the first and for the last part               !!!
+!!! output = .TRUE. if the aggregates are saved at the end of this part    !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE compute_part(ip,first,output,last)
+
+   USE comvar
+   USE pathline
+   USE deform
+   USE omp_lib
 
    IMPLICIT NONE
 
    include 'mpif.h'
 
-   INTEGER :: m,n1,n2,rt1,errMPI,rankMPI
-   DOUBLE PRECISION :: loc(3),tot(3),mmax
+   INTEGER, INTENT(IN) :: ip
+   LOGICAL, INTENT(IN) :: first,output,last
 
-   IF(fsemod > 0 .OR. texmod > 0) RETURN
+   INTEGER :: ndone,nmax,nzero,k,errMPI,rankMPI,tot(3)
+   DOUBLE PRECISION :: wtime,wt(2)
 
-   n1 = 0 ; n2 = 0
-   !$omp parallel do schedule(static) private(m,rt1) reduction(+:n1,n2)
-   DO m = 1 , marknum
-      IF(uppermantlemod > 0) THEN
-         IF(ANY(mrtYY(m,1:ncycmax-1,1) == 1)) THEN ; n1 = n1 + 1 ; n2 = n2 + 1 ; END IF
-      ELSE
-         IF(ANY(mrtYY(m,1:ncycmax-1,1) == 1)) n2 = n2 + 1
-         IF(ANY(mrtYY(m,1:ncycmax-1,1) < 10 .AND. mrtYY(m,1:ncycmax-1,1) /= 3)) n1 = n1 + 1
-      END IF
-   END DO
-   !$omp end parallel do
-   IF(Xol(1) >= 1d0) n2 = 0
-
-   loc = (/ DBLE(n1),DBLE(n2),(DBLE(n1)+DBLE(n2))*fab_words(size)*8d0/1d9 /)
-   call MPI_Allreduce(loc,tot,3,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,errMPI)
-   call MPI_Allreduce(loc(3),mmax,1,MPI_DOUBLE_PRECISION,MPI_MAX,MPI_COMM_WORLD,errMPI)
    call MPI_COMM_RANK(MPI_COMM_WORLD,rankMPI,errMPI)
+   wtime = MPI_Wtime()
 
+   ndone = 0 ; nmax = 0 ; nzero = 0 ; k = 0
+
+   !$omp parallel reduction(+:nmax,nzero)
+   CALL worker(nmax,nzero)
+   !$omp end parallel
+
+   !Aggregates that have reached strainmax, or without strain rate
+   IF(first) THEN
+      call MPI_REDUCE((/ nmax,nzero,marknum /),tot,3,MPI_INTEGER,MPI_SUM,0,MPI_COMM_WORLD,errMPI)
+      if ( rankMPI .eq. 0 ) then
+         write(*,*)
+         write(*,'(a,i0,a,i0)') ' Aggregates that have reached strainmax: ',tot(1),' of ',tot(3)
+         IF(tot(2) > 0) write(*,'(a,i0)') ' Aggregates with no strain rate during some cycles: ',tot(2)
+         write(*,*)
+      endif
+   END IF
+
+   !Computing time of each MPI process: they should be similar
+   wt = MPI_Wtime() - wtime ; wt(2) = -wt(2)
+   call MPI_ALLREDUCE(MPI_IN_PLACE,wt,2,MPI_DOUBLE_PRECISION,MPI_MAX,MPI_COMM_WORLD,errMPI)
    if ( rankMPI .eq. 0 ) then
-      write(*,'(a,i0,a,i0)') ' Aggregates with evolving fabric: main phase ',NINT(tot(1)),', minor phase ',NINT(tot(2))
-      write(*,'(a,f9.3,a,f9.3,a)') ' Memory needed for the fabrics is at most ',tot(3),' GB, of which ',mmax,' in the largest MPI process'
+      write(*,'(a,f10.2,a,f10.2,a)') ' Computing time of the MPI processes: from ',-wt(2),' to ',wt(1),' sec'
       write(*,*)
    endif
 
-   END SUBROUTINE fabric_memory
+   CONTAINS
+
+      !Each thread has its own variables: ag = FSE and fabric of the aggregate, p = its path
+      SUBROUTINE worker(nmax,nzero)
+
+      INTEGER, INTENT(INOUT) :: nmax,nzero
+
+      TYPE(aggregate) :: ag
+      TYPE(pathtype) :: p
+      INTEGER :: m,i,j
+      DOUBLE PRECISION :: Sav1(6,6)
+
+      !$omp do schedule(dynamic,8)
+      DO m = 1, marknum
+
+!!! Step 1: state of the aggregate at the end of this part. Its path is computed backward from here
+         CALL get_state(m,ip,p)
+         mx1(m) = p%x(1) ; mx2(m) = p%x(2) ; mx3(m) = p%x(3)
+         rocktype(m) = p%rt ; mYY(m) = p%yy
+
+         IF(p%rt < 100 .OR. (first .AND. .NOT. last)) THEN
+
+!!! Step 2: path during this part, i.e., list of the strain increments
+            p%nostrain = 0
+            CALL backward_path(p,.TRUE.)
+            IF(first) max_strain(m) = p%strain
+            IF(first .AND. p%rt >= 100) nmax = nmax + 1
+            IF(p%nostrain > 0) nzero = nzero + 1
+
+!!! Step 3: FSE and fabric at the start of this part
+            IF(first) THEN
+               CALL aggregate_reset(ag)
+               IF(fossilfabric == 1) CALL set_fossil_fabric(ag,p%x,p%yy,p%rt)
+            ELSE
+               CALL aggregate_load(ag,m)
+            END IF
+
+!!! Step 4: deform the aggregate, from the first to the last increment
+            DO i = p%n, 1, -1
+
+               IF(p%s(1,i) > 0d0) CALL strain(ag,m,p%rti(i),p%a(:,:,i),p%ac(:,:,i),p%s(:,i))
+
+               !The rocktype changes at the end of this increment: go back to the initial fabric (fabrictransformmod = 2), or
+               !keep the present one, whose mean energy is not known for the new phase
+               IF(p%change(i)) THEN
+                  CALL strain_end(ag,m,p%rti(i))
+                  IF(fabrictransformmod == 2 .AND. texmod == 0) CALL fab_reset(ag%fab)
+                  ag%fab%em = -1
+               END IF
+
+            END DO
+
+!!! Step 5: density, temperature, pressure and elastic tensor at the time of the output
+            IF(output .AND. rocktype(m) < 100) THEN
+
+               CALL strain_end(ag,m,rocktype(m))
+               IF(last .AND. fossilfabric == 2) CALL set_fossil_fabric(ag,(/ mx1(m),mx2(m),mx3(m) /),mYY(m),rocktype(m))
+
+               IF(fsemod == 0) THEN
+                  Sav1 = 0d0
+                  Tsave(m) = 300d0 ; Psave(m) = 1d5
+                  IF(rocktype(m) < 10) THEN
+                     IF(feactive) p%itp(1) = 0
+                     IF(ptmod > 0) CALL rhopt(0,(/ mx1(m),mx2(m),mx3(m) /),mYY(m),p%db,p%itp,Tsave(m),Psave(m),rho(m))
+                     CALL tensorscalc(ag,m,Tsave(m),Psave(m),Sav1)
+                  END IF
+                  !Only 21 elastic moduli
+                  Xsave(:,m) = (/ Sav1(1,1),Sav1(2,2),Sav1(3,3),Sav1(2,3),Sav1(1,3),Sav1(1,2),Sav1(4,4), &
+                                  Sav1(5,5),Sav1(6,6),Sav1(1,4),Sav1(2,5),Sav1(3,6),Sav1(3,4),Sav1(1,5), &
+                                  Sav1(2,6),Sav1(2,4),Sav1(3,5),Sav1(1,6),Sav1(5,6),Sav1(4,6),Sav1(4,5) /)
+               END IF
+
+            END IF
+
+!!! Step 6: save the FSE, and the fabric for the next part
+            Fij(:,:,m) = ag%fse
+            IF(.NOT. last) CALL aggregate_save(ag,m)
+
+         END IF
+
+!!! Print the progress every 10%
+         IF(rankMPI == 0) THEN
+            !$omp atomic capture
+            ndone = ndone + 1
+            j = ndone
+            !$omp end atomic
+            IF(MOD(INT(j,8)*10,INT(marknum,8)) < 10 .AND. npart == 1) THEN
+               !$omp critical
+               IF(INT(j,8)*10/marknum > k) THEN
+                  k = INT(INT(j,8)*10/marknum)
+                  write(*,'(a,i4,a,f10.2,a)') '    ',k*10,'% of the aggregates (',MPI_Wtime()-wtime,' sec)'
+                  flush(6)
+               END IF
+               !$omp end critical
+            END IF
+         END IF
+
+      END DO
+      !$omp end do
+
+      END SUBROUTINE worker
+
+   END SUBROUTINE compute_part

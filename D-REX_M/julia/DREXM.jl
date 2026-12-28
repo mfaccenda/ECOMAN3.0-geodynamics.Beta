@@ -202,8 +202,7 @@ nproc(p::Input) = p["nproc1"] * p["nproc2"] * p["nproc3"]
 Prepare a run in `<output_dir>/run`:
 
     drexm_input.dat     input file
-    D-REX_M/            folder where drex_m runs. Each run has its own, so that several runs
-                        can be active at the same time (drex_m writes cycle.txt there)
+    D-REX_M/            folder where drex_m runs. Each run has its own
     DATABASES, D-REX_S  links to the folders of ECOMAN, which drex_m reads as ../DATABASES, etc.
 """
 function prepare(p::Input, root::AbstractString, overwrite::Bool)

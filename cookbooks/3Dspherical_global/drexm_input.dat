@@ -1,5 +1,5 @@
 
-# MPI proc distribution along axis
+# Number of MPI processes = nproc1*nproc2*nproc3 (only the product is used)
   4  # nproc1
   2  # nproc2
   2  # nproc3

@@ -43,329 +43,6 @@
  !! ---------------------------------------------------------------------------
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! Loading hdf5 files                                                     !!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   !loadmode = 0 --> load velocity field
-   !loadmode = 1 --> load P-T fields
-   !loadmode = 2 --> load all fields
-   SUBROUTINE load(loadmode,t,input_dir)
-
-   USE comvar
-   USE fegrid
-   use omp_lib
-   USE hdf5   
-
-   IMPLICIT NONE
-
-   !M3E!!!!!!!!!!!!
-   include 'mpif.h'
-   !M3E!!!!!!!!!!!!
-
-   INTEGER :: i1,i2,i3,i4,t,yy,loadmode
-   CHARACTER (5) :: dt_str5
-   CHARACTER (500) :: filename,str
-   CHARACTER (len=*) :: input_dir
-   CHARACTER (len(trim(input_dir))) :: str1  
-   DOUBLE PRECISION :: datadb(2),lr,cr,vxx,vzz,koef1,koef2,ttime,rem
-   DOUBLE PRECISION :: h1,h2,h3 !size of the smallest cell next to the node
-   DOUBLE PRECISION ,DIMENSION(:), ALLOCATABLE :: V1,V2,V3,Fd0,Tk0,Pa0
-   INTEGER(HID_T)  :: file_id !Handles
-   INTEGER     ::   error  ! Error flag
-   LOGICAL     ::   found
-
-   INTEGER, DIMENSION(1:1) :: dims1D ! to avoid warning (rank mismatch) during compilation
-
-   !M3E!!!!!!!!!!!!!!!!!!!!!
-   integer :: errMPI,rankMPI
-   !M3E!!!!!!!!!!!!!!!!!!!!!
-
-   !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-   ! Get MPI info
-   call MPI_COMM_RANK(MPI_COMM_WORLD,rankMPI,errMPI)
-   rankMPI = rankMPI + 1
-   !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   str1=trim(input_dir)
-   write(dt_str5,'(i5.5)') t
-   str='vtp'//dt_str5//'.h5'
-
-   if (rankMPI .eq. 1 ) then
-      write(*,"(a)") '--------------------------------------------------------'
-      write(*,*)
-      write(*,'(a,a)') ' LOAD FILE ',trim(str)
-      write(*,*)
-   endif
-
-   filename = str1//str
-
-!!! Load input files in hdf5 format
-
-   !Initialize FORTRAN interface.
-
-   CALL H5open_f (error)
-
-   ! Open a new file using default properties.
-
-   CALL H5Fopen_f(filename, H5F_ACC_RDONLY_F, file_id, error)
-
-   !Load input parameters
-   dims1D = 2
-   CALL loadsave_double(1,1,file_id,dims1D,H5T_NATIVE_DOUBLE,datadb,'Time',0)
-   dt0=datadb(1)
-   timesum=datadb(2)
-
-   !Finite element grid
-   IF(feactive) THEN
-      CALL fe_load(file_id,loadmode,ptmod,fractdislmod,dt)
-      CALL H5Fclose_f(file_id, error)
-      CALL H5close_f(error)
-      IF(loadmode == 1) RETURN
-      GOTO 10
-   END IF
- 
-   !Load velocity field
-   yy = yinyang
-   IF(loadmode .NE. 1) THEN
-      ALLOCATE(V1(nodenum*yy),V2(nodenum*yy))
-      dims1D = nodenum*yy
-      CALL loadsave_double(0,1,file_id,dims1D,H5T_NATIVE_DOUBLE,V1,'Nodes/V1',0)!Vx/VPhi
-      CALL loadsave_double(0,1,file_id,dims1D,H5T_NATIVE_DOUBLE,V2,'Nodes/V2',0)!Vy/Vradial
-      IF(dimensions == 3) THEN
-         ALLOCATE(V3(nodenum*yy))
-         CALL loadsave_double(0,1,file_id,dims1D,H5T_NATIVE_DOUBLE,V3,'Nodes/V3',0)!Vz/Vcolat 
-      END IF
-   END IF
-
-   !Load temperature and pressure
-   IF(ptmod > 0 .AND. loadmode > 0) THEN 
-      ALLOCATE(Tk0(nodenum*yy),Pa0(nodenum*yy)) 
-      CALL loadsave_double(0,1,file_id,dims1D,H5T_NATIVE_DOUBLE,Tk0,'Nodes/Tk',0)
-      CALL H5Lexists_f(file_id, 'Nodes/P', found, error)
-      IF(found) CALL loadsave_double(0,1,file_id,dims1D,H5T_NATIVE_DOUBLE,Pa0,'Nodes/P',0)
-      IF(.NOT. found) CALL loadsave_double(0,1,file_id,dims1D,H5T_NATIVE_DOUBLE,Pa0,'Nodes/Pr',0)
-   END IF
-
-   !Load fraction of deformation accommodated by dislocation creep
-   IF(fractdislmod > 0 .AND. loadmode > 1) THEN 
-      ALLOCATE(Fd0(nodenum*yy))
-      CALL loadsave_double(0,1,file_id,dims1D,H5T_NATIVE_DOUBLE,Fd0,'Nodes/Fd',0)
-   END IF
-
-   !Terminate access to the file.
-   CALL H5Fclose_f(file_id, error)
-
-   !Close FORTRAN interface.
-   CALL H5close_f(error)
-!!! End Load input files in hdf5 format
-
-!!! Load V,T,P,Fd fields into 4-D and 5-D arrays
-   DO yy = 1, yinyang
-
-   !$omp parallel do & 
-   !$omp schedule(static) &
-   !$omp shared(V1,V2,V3,Ui,Tk0,Tk,Pa0,Pa,Fd0,Fd) &
-   !$omp private(i1,i2,i3,i4) &    
-   !$omp firstprivate(nx1,nx2,nx3,nodenum,yy,dimensions,ptmod,fractdislmod,loadmode)
-   DO i3 = 1, nx3
-      DO i2 = 1, nx2
-         DO i1 = 1, nx1
-         
-         !Global index
-         i4 = nodenum*(yy-1) + i2 + (i1-1)*nx2 + (i3-1)*nx1*nx2
-
-         IF(loadmode .NE. 1) THEN
-            Ui(yy,1,i1,i2,i3)=V1(i4)
-            Ui(yy,2,i1,i2,i3)=V2(i4)
-            IF(dimensions == 3) Ui(yy,3,i1,i2,i3)=V3(i4)
-         END IF
-
-         IF(ptmod > 0 .AND. loadmode > 0) THEN
-            if(Tk0(i4) < 0.0) Tk0(i4) = 0.0
-            Tk(yy,i1,i2,i3) = Tk0(i4)
-            if(Pa0(i4) < 0.0) Pa0(i4) = 0.0
-            Pa(yy,i1,i2,i3) = Pa0(i4)
-         END IF
-
-         IF(fractdislmod > 0 .AND. loadmode > 1) THEN
-            !sII = Fd0(i4)
-            !if(sII>=1d6) Fd(yy,i1,i2,i3) = 1d0
-            !if(sII< 1d6) Fd(yy,i1,i2,i3) = 0d0
-            Fd(yy,i1,i2,i3) = Fd0(i4)
-         END IF
-
-         END DO
-      END DO
-   END DO
-   !$omp end parallel do
-
-   END DO
-!!! End Load V,T,P,Fd fields into 4-D and 5-D arrays
-
-   !Check the fraction of dislocation creep (differences < 1e-6 are rounding errors of the interpolation)
-   IF(rankMPI .eq. 1 .AND. fractdislmod > 0 .AND. loadmode > 1) THEN
-      IF(MINVAL(Fd0) < -1d-6 .OR. MAXVAL(Fd0) > 1d0+1d-6) THEN
-         write(*,"(a,i12,a,2es12.4)") ' WARNING: fraction of disl. creep < 0 or > 1 at ', &
-            COUNT(Fd0 < -1d-6 .OR. Fd0 > 1d0+1d-6),' nodes. Min, max = ',MINVAL(Fd0),MAXVAL(Fd0)
-         write(*,*)
-      END IF
-   END IF
-
-   IF(loadmode .NE. 1) THEN
-      DEALLOCATE(V1,V2)
-      IF(dimensions == 3) DEALLOCATE(V3)
-   END IF
-   IF(ptmod > 0 .AND. loadmode > 0) DEALLOCATE(Tk0,Pa0)
-   IF(fractdislmod > 0 .AND. loadmode > 1) DEALLOCATE(Fd0)
-
-   !Return after loading initial P-T fields only to setup initial rocktype
-   IF(loadmode == 1) RETURN
-
-   IF(basicstag == 2 .AND. cartspher == 2) THEN
-      print *,'Staggered grid not available yet for spherical coordinates' ; stop
-   END IF
-
-!!! 2D model
-   IF(dimensions == 2) THEN
-
-!!! Convert Vlong from m/s to rad/s for advection
-   IF(cartspher == 2) THEN
-
-      DO i2 = 1, nx2    
-         DO i1 = 1, nx1   
-            !VPhi(rad/s) = VPhi(m/s)/R
-            IF(Ui(1,1,i1,i2,1) .NE. 0) Ui(1,1,i1,i2,1)=Ui(1,1,i1,i2,1)/X2(i2)               
-         END DO
-      END DO
-
-   END IF
-!!! End Convert Vlong from m/s to rad/s for advection
-
-!!! Check advection timestep 
-   dt = 1d30
-   DO i2 = 1, nx2    
-      h2 = MIN(dX2(MAX(i2-1,1)),dX2(MIN(i2,nx2-1)))
-      DO i1 = 1, nx1   
-         h1 = MIN(dX1(MAX(i1-1,1)),dX1(MIN(i1,nx1-1)))
-         if(Ui(1,1,i1,i2,1)/= 0 .AND. dt > ABS(h1/2/Ui(1,1,i1,i2,1))) dt = ABS(h1/2/Ui(1,1,i1,i2,1)) 
-         if(Ui(1,2,i1,i2,1)/= 0 .AND. dt > ABS(h2/2/Ui(1,2,i1,i2,1))) dt = ABS(h2/2/Ui(1,2,i1,i2,1)) 
-      END DO
-   END DO
-!!! End Check advection timestep 
-
-   END IF
-
-!!! END 2D model
-
-!!! 3D model
-   IF(dimensions == 3) THEN
-
-   IF(cartspher == 2) THEN
-
-      DO yy = 1, yinyang
-
-!!! Convert Vcolat and Vphi of Yang grid from Yin to Yang grid coordinate system    
-         IF(yy == 2) THEN
-
-            !$omp parallel do & 
-            !$omp schedule(static) &
-            !$omp shared(X1,X3,Ui) &
-            !$omp private(i1,i2,i3,lr,cr,vxx,vzz,koef1,koef2) &    
-            !$omp firstprivate(nx1,nx2,nx3,yy)
-            DO i3 = 1, nx3    
-               DO i2 = 1, nx2    
-                  DO i1 = 1, nx1   
-                     CALL yin2yang(X1(i1),X3(i3),lr,cr)
-                     koef1 = -sin(X1(i1))*sin(lr)
-                     koef2 =  cos(lr)/sin(X3(i3))
-                     if(isnan(koef2) .OR. cos(X1(i1)) == 0d0 .OR. ABS(sin(cr))<1.0d-10) koef2 = 0d0
-                     vxx = Ui(yy,1,i1,i2,i3)
-                     vzz = Ui(yy,3,i1,i2,i3)
-                     Ui(yy,1,i1,i2,i3) = koef1*vxx + koef2*vzz
-                     Ui(yy,3,i1,i2,i3) = koef1*vzz - koef2*vxx
-                  END DO
-               END DO
-            END DO
-            !$omp end parallel do
-
-         END IF
-!!! End Convert Vcolat and Vphi of Yang grid from Yin to Yang grid coordinate system    
-
-!!! Convert Vcolat and Vphi from m/s to rad/s for advection
-         !$omp parallel do & 
-         !$omp schedule(static) &
-         !$omp shared(X1,X2,X3,Ui) &
-         !$omp private(i1,i2,i3,lr,cr) &    
-         !$omp firstprivate(nx1,nx2,nx3,yy,pi)
-         DO i3 = 1, nx3    
-            DO i2 = 1, nx2    
-               DO i1 = 1, nx1   
-                  !Vcolat(rad/s) = Vcolat(m/s)/R
-                  IF(Ui(yy,3,i1,i2,i3) /= 0) Ui(yy,3,i1,i2,i3)=Ui(yy,3,i1,i2,i3)/X2(i2)               
-                  !Vphi(rad/s) = Vphi(m/s)/R/sin(theta)
-                  IF(Ui(yy,1,i1,i2,i3) /= 0 .AND. X3(i3) /= 0 .AND. X3(i3) /= pi) THEN
-                     Ui(yy,1,i1,i2,i3)=Ui(yy,1,i1,i2,i3)/X2(i2)/sin(X3(i3))
-                  ENDIF
-               END DO
-            END DO
-         END DO
-         !$omp end parallel do
-!!! End Convert Vcolat and Vphi from m/s to rad/s for advection
-
-      END DO
-
-   END IF
-
-!!! Check advection timestep 
-   dt = 1d30
-   
-   DO yy = 1, yinyang
-      DO i3 = 1, nx3    
-         h3 = MIN(dX3(MAX(i3-1,1)),dX3(MIN(i3,nx3-1)))
-         DO i2 = 1, nx2    
-            h2 = MIN(dX2(MAX(i2-1,1)),dX2(MIN(i2,nx2-1)))
-            DO i1 = 1, nx1   
-               h1 = MIN(dX1(MAX(i1-1,1)),dX1(MIN(i1,nx1-1)))
-               if(Ui(yy,1,i1,i2,i3)/= 0 .AND. dt > ABS(h1/2/Ui(yy,1,i1,i2,i3))) dt = ABS(h1/2/Ui(yy,1,i1,i2,i3)) 
-               if(Ui(yy,2,i1,i2,i3)/= 0 .AND. dt > ABS(h2/2/Ui(yy,2,i1,i2,i3))) dt = ABS(h2/2/Ui(yy,2,i1,i2,i3)) 
-               if(Ui(yy,3,i1,i2,i3)/= 0 .AND. dt > ABS(h3/2/Ui(yy,3,i1,i2,i3))) dt = ABS(h3/2/Ui(yy,3,i1,i2,i3)) 
-            END DO
-         END DO
-      END DO
-   END DO
-!!! End Check advection timestep 
-
-   END IF
-!!! END 3D model
-
-!!! Compute true timestep and number of cycles for the current velocity field
-
-   !Time-dependent flow: see timeinterp.f90
-10 IF(Tinit < Tend) RETURN
-
-   ttime = timemax
-
-   numdt = FLOOR(ttime/dt)
-   rem =MOD(ttime,dt)
-   IF(rem > 0) THEN
-      numdt = numdt + 1
-      dt = ttime /REAL(numdt)
-   END IF
-
-   if ( rankMPI .eq. 1 ) then
-      write(*,'(a,1es13.6)') ' TOTAL TIMESTEP     = ',ttime
-      write(*,*)
-      write(*,'(a,1es13.6,a,i13)') ' ADVECTION TIMESTEP = ',dt,', NUMBER OF CYCLES = ',numdt
-      write(*,*)
-   endif
-
-!!! End Compute true timestep and number of cycles for the current velocity field
-
-   RETURN
-
-   END SUBROUTINE load
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! subroutine load_grid, coordinates of the nodes of the Eulerian grid    !!!
 !!! The datasets Nodes/gx, gy, gz (or Grid/X1, X2, X3) are used only if    !!!
 !!! the spacing is variable                                                !!!
@@ -460,9 +137,6 @@
       X(1) = xmin ; X(nx) = xmax
       dX = X(2:nx) - X(1:nx-1)
 
-      !Maximum displacement in 2 bytes = 2 average cells for each cycle, of at most half a cell
-      IF(MAXVAL(dX) > 3.9d0*xstp) trajmode0 = 0
-
       if ( rankMPI .eq. 0 ) then
          write(*,'(a,a,a,1es12.4,a,1es12.4)') ' Variable grid spacing from ',path,' : min ',MINVAL(dX),' , max ',MAXVAL(dX)
          write(*,*)
@@ -498,17 +172,10 @@
    END SUBROUTINE yin2yang
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! subroutine yin2yang, find coordinates in other spherical grid          !!!
+!!! subroutine STIFFTENZSAVE_MPI, save the aggregates in hdf5 format       !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! subroutine anisotropy, calculte hexagonal symmetry axis and Cijkl tensor!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-!M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   subroutine stifftenzsave_mpi(t,output_dir,ncyc2)
-
+   subroutine stifftenzsave_mpi(t,output_dir)
 
    use comvar
    use omp_lib
@@ -523,7 +190,6 @@
    ! Input variables
    integer,           intent(in) :: t
    character (len=*), intent(in) :: output_dir
-   integer,           intent(in) :: ncyc2
 
    ! Local variables
    double precision                              :: wtime0,wtime
@@ -531,9 +197,6 @@
    character (len(trim(output_dir)))             :: str1
    character (5)                                 :: dt_str5
    integer                                       :: m,j,m1
-   double precision, dimension(:),   allocatable :: mtk,mpgpa
-   double precision, dimension(:,:), allocatable :: Xsave
-   double precision                              :: Sav1(6,6)
    integer                                       :: dum_int(3)
    double precision                              :: dum_db(3)
    integer                        :: rankMPI,sizeMPI,errMPI
@@ -556,62 +219,8 @@
    call MPI_COMM_SIZE(MPI_COMM_WORLD,sizeMPI,errMPI)
    rankMPI = rankMPI + 1
 
-   ! Calculate Anisotropy 
-   if (rankMPI .eq. 1) then
-      write(*,*)
-      write(*,"(a)") '+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+'
-      write(*,"(a)") '+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+'
-      write(*,*)
-      write(*,'(a,i0,a)') ' CALCULATE ELASTIC TENSOR AND SAVE OUTPUT AFTER ',ncyc2,' CYCLES'
-   endif
-
    call MPI_Barrier(MPI_COMM_WORLD,errMPI)
    wtime0 = MPI_Wtime() 
-   wtime = wtime0
-
-   IF(fsemod == 0) THEN
-
-      ALLOCATE(Xsave(21,marknum))
-      ALLOCATE(mtk(marknum),mpgpa(marknum))
-      mtk = 300.0d0 ; mpgpa = 1.0d5
-
-      !$omp parallel do & 
-      !$omp schedule(dynamic,16) &
-      !$omp shared(mtk,mpgpa,Xsave,rocktype) &
-      !$omp private(m,Sav1) &    
-      !$omp firstprivate(marknum,ptmod)
-      DO m = 1 , marknum
-
-         Sav1 = 0d0
-
-         IF(rocktype(m) > 0 .AND. rocktype(m) < 10) then
-
-            !!! P-T conditions and rho
-            IF(ptmod > 0) CALL rhopt(m,mtk(m),mpgpa(m))
-
-            ! Cijkl tensor (using Voigt-Reuss average)
-            CALL tensorscalc(m,mtk(m),mpgpa(m),Sav1)
-
-         END IF
-
-         ! Save elastic tensor: only 21 elastic moduli
-         Xsave(:,m) = (/ Sav1(1,1),Sav1(2,2),Sav1(3,3),Sav1(2,3),Sav1(1,3),Sav1(1,2),Sav1(4,4), &
-                         Sav1(5,5),Sav1(6,6),Sav1(1,4),Sav1(2,5),Sav1(3,6),Sav1(3,4),Sav1(1,5), &
-                         Sav1(2,6),Sav1(2,4),Sav1(3,5),Sav1(1,6),Sav1(5,6),Sav1(4,6),Sav1(4,5) /)
-
-      END DO
-      !$omp end parallel do
-
-   END IF
-
-   call MPI_Barrier(MPI_COMM_WORLD,errMPI)
-   wtime = MPI_Wtime() - wtime0 
-
-   if (rankMPI .eq. 1) then
-      write(*,*)
-      write(*,'(a,1f10.2,a)') ' CALCULATE ELASTIC TENSOR OK! (',wtime,' sec)'
-      write(*,*)
-   endif
 
    ! Get number of marknum without yinyang
    marknum00 = marknum
@@ -963,8 +572,8 @@
          ! T(K) / P(GPa)
          allocate(scrR11(mrkdist),scrR12(mrkdist))
 
-         call DistMrkValR(1,1,mtk(1:marknum00),  scrR11)
-         call DistMrkValR(1,1,mpgpa(1:marknum00),scrR12)
+         call DistMrkValR(1,1,Tsave(1:marknum00),  scrR11)
+         call DistMrkValR(1,1,Psave(1:marknum00),scrR12)
          m1 = 0
          do m = 1,mrkdist
             if(rkscr1(m) < 100) then
@@ -980,8 +589,8 @@
   
          if(yinyang == 2) then
 
-            call DistMrkValR(1,1,mtk(marknum00+1:marknum),  scrR11)
-            call DistMrkValR(1,1,mpgpa(marknum00+1:marknum),scrR12)
+            call DistMrkValR(1,1,Tsave(marknum00+1:marknum),  scrR11)
+            call DistMrkValR(1,1,Psave(marknum00+1:marknum),scrR12)
             m1 = 0
             do m = 1,mrkdist
                if(rkscr2(m) < 100) then
@@ -1042,9 +651,6 @@
 
       deallocate(scrR2)
 
-      DEALLOCATE(mtk,mpgpa)
-      DEALLOCATE(Xsave)
-
    end if
 
    ! Close lagrangian group
@@ -1068,7 +674,7 @@
 
    if (rankMPI .eq. 1) then
       write(*,*)
-      write(*,'(a,1f10.2,a)') ' CALCULATE ELASTIC TENSOR AND SAVE OUTPUT OK! (',wtime,' sec)'
+      write(*,'(a,1f10.2,a)') ' SAVE OUTPUT OK! (',wtime,' sec)'
       write(*,*)
       write(*,"(a)") '+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+'
       write(*,"(a)") '+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+'

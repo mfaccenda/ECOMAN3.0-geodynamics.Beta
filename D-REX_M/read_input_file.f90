@@ -125,7 +125,6 @@
    END IF
    !call read_par_double(15,strainmax)
    strainmax = 5.0d0
-   ncycmax = 50000
    if ( rankMPI .eq. 1 ) then
       write(*,"(a,i5)") ' Tinit :      ',Tinit
       write(*,"(a,i5)") ' Tstep :      ',Tstep

@@ -43,398 +43,404 @@
  !! ---------------------------------------------------------------------------
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! subroutine STRAIN - Calculation of strain along pathlines              !!!
+!!! module DEFORM - deformation of an aggregate: finite strain ellipsoid   !!!
+!!! (FSE) and fabric, computed with D-Rex (fabric.f90) or ODFTEX           !!!
+!!! (odfdrx.f90)                                                           !!!
 !!!                                                                        !!!
-!!! The rates of crystal rotation and grain boundary migration (formerly   !!!
-!!! deriv) are in module fabric, the storage of the fabrics in fabstore    !!!
+!!! The path of an aggregate is a list of strain increments (velocity      !!!
+!!! gradient * time). For each of them, in order of time, call strain. Call!!!
+!!! strain_end before the rocktype changes and before the fabric is used   !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE strain(tid,m,fractdisl)
+   MODULE deform
 
-   USE comvar 
    USE fabstore
-   USE omp_lib
+   USE odfstore
 
    IMPLICIT NONE
 
-   INTEGER, intent(in) :: m,tid
-   DOUBLE PRECISION, intent(in) :: fractdisl
-
-   INTEGER :: nnum,N_strain,irot
-   ! loop counters
-
-   DOUBLE PRECISION :: dt_straintot
-   ! time spent on a given point of the streamline and DRex time step
-
-   DOUBLE PRECISION, DIMENSION(3,3) :: ll,fse,fse0,Q
-   ! local velocity gradient and finite deformation tensors
-
-   REAL(wk) :: ew(6),om(3),h
-   ! strain rate, half vorticity and strain increment normalised by the reference strain rate
-
-   REAL(wk), DIMENSION(size,4) :: qol,qen
-   REAL(wk), DIMENSION(size) :: fol,fen
-   ! orientations and volume fractions of the main and minor phases
-
-   LOGICAL :: lpo,minor,changed,ok
-
-!!! ODFTEX
-   IF(texmod>0) CALL odftex_step(tid,m,fractdisl)
-
-!!! Local copies: l and e are shared among threads
-   ll = l(tid,:,:)
-   ew = REAL((/ e(tid,1,1),e(tid,2,2),e(tid,3,3),e(tid,2,3),e(tid,1,3),e(tid,1,2) /)/epsnot(tid),wk)
-   om = REAL((/ ll(3,2)-ll(2,3),ll(1,3)-ll(3,1),ll(2,1)-ll(1,2) /)/epsnot(tid)/2d0,wk)
-
-!!! Compute fabric for two-phase mantle aggregates, except lower transition zone as ringwoodite and majoritic garnet are almost isotropic
-!!! Compute fabric for both phases for upper mantle aggregates   
-   lpo = texmod == 0 .AND. fsemod == 0 .AND. rocktype(m) /= 3
-
-!!! Small strain increments (up to dsmax = 1% in this cycle): add them to those of the previous cycles. The fabric, that
-!!! takes most of the computing time, is updated only when their sum reaches dsmax (see strain_accumulate below)
-!!! Larger increments: apply first those of the previous cycles, then divide this cycle in steps of dsmax
-   IF(lpo .AND. accumulate) THEN
-      IF(dt*epsnot(tid) <= dsmax) THEN
-         CALL strain_accumulate
-         RETURN
-      END IF
-      CALL strain_flush(m)
-   END IF
-
-   minor = lpo .AND. rocktype(m) == 1 .AND. Xol(1) < 1d0
-   changed = .FALSE.
-   IF(lpo) CALL fab_get(1,m,qol,fol)
-   IF(minor) CALL fab_get(2,m,qen,fen)
-
-!! time stepping for LPO calculation
-   dt_straintot = MIN(dt,dsmax/epsnot(tid))
-
-!! number of iterations in the LPO loop
-   N_strain = NINT(dt/dt_straintot)
-
-!!! Account for time left over
-   IF(dt - REAL(N_strain)*dt_straintot > 1d-9*dt) N_strain = N_strain + 1
-
-!!! Dummy fse
-   fse0= Fij(:,:,m) 
-
-!!! Main strain cycle
-   DO nnum = 1 , N_strain
-
-   IF(N_strain > 1 .AND. nnum == N_strain) dt_straintot = dt - REAL(N_strain - 1)*dt_straintot
-
-   IF(dt_straintot < 0 .OR. dt_straintot > dt ) THEN
-      print *,dt_straintot, timesum,N_strain,dt,REAL(N_strain)*dt_straintot
-      stop
-   END IF
-
-!!! Calculate new fse
-   CALL fse_step(ll,dt_straintot,fse0,fse)
-
-   IF(lpo) THEN
-
-!!! Strain-induced LPO when dislocation creep is active           
-   IF(fractdisl > 0d0) THEN
-
-      !!! Scale time stepping for amount of deformation accommodated by disl. creep/anisotropic phases 
-      h = REAL(dt_straintot*fractdisl*epsnot(tid),wk)
-
-      !!! Main phase
-      CALL fab_step(rocktype(m),size,ew,om,h,qol,fol)
-
-      !!! Minor phase
-      IF(minor) CALL fab_step(6,size,ew,om,h,qen,fen)
-
-      changed = .TRUE.
-
-   END IF
-!!! End Strain-induced LPO when dislocation creep is active           
-
-!!! Fluid Deformation Rotation when creep mechanisms other than dislocation creep are active
-   IF(fractdisl < 1d0) THEN
-
-      CALL fluid_rotation(dt_straintot*(1d0-fractdisl),irot)
-
-      IF(irot == 1) THEN
-
-         !Rotate crystals
-         CALL fab_rotate(size,Q,qol)
-         IF(minor) CALL fab_rotate(size,Q,qen)
-         changed = .TRUE.
-
-      ELSE IF(irot == 2) THEN
-
-         !Too big FSE: reset LPO of the aggregate
-         qol = q0 ; fol = 1._wk/REAL(size,wk)
-         IF(minor) THEN ; qen = q0 ; fen = fol ; END IF
-         CALL fab_reset(m)
-         changed = .FALSE.
-
-      END IF
-
-   END IF
-!!! End Fluid Deformation Rotation
-
-   END IF
-!!! End Compute fabric for two-phase mantle aggregates
-
-   fse0 = fse
-
-   END DO
-!!! End Main strain cycle
-
-   IF(changed) THEN
-
-      ok = .NOT. (notfinite(DBLE(SUM(fol))) .OR. notfinite(DBLE(SUM(qol))))
-      IF(minor) ok = ok .AND. .NOT. (notfinite(DBLE(SUM(fen))) .OR. notfinite(DBLE(SUM(qen))))
-
-      IF(ok) THEN
-         CALL fab_put(1,m,qol,fol)
-         IF(minor) CALL fab_put(2,m,qen,fen)
-      ELSE
-         print *,"acs or odf Nan at",m,rocktype(m),mx1(m),mx2(m)
-         CALL fab_reset(m)
-         fse = 0d0; fse(1,1) = 1d0; fse(2,2) = 1d0 ; fse(3,3) = 1d0
-      END IF
-
-   END IF
-
-!!! Update aggregate fse   
-   Fij(:,:,m) = fse
-   
-   RETURN
+   TYPE aggregate
+      DOUBLE PRECISION :: fse(3,3) = id3       ! finite strain tensor
+      DOUBLE PRECISION :: ax(3,3) = id3        ! axes of the FSE (eigenvectors of fse*fse'), found by fluid_rotation
+      TYPE(fabaggr) :: fab                     ! fabric of D-Rex
+      TYPE(odfaggr) :: odf                     ! texture of ODFTEX
+   END TYPE aggregate
 
    CONTAINS
 
-      !!! Rotation of the crystals (matrix Q) that follows the axes of the FSE during a time dts
-      !!! irot = 0: no rotation ; 1: rotate acs = MATMUL(acs,Q) ; 2: FSE too big
-      SUBROUTINE fluid_rotation(dts,irot)
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Undeformed aggregate, and fabric of aggregate m saved between two      !!!
+!!! parts of the run (see timeinterp.f90)                                  !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-      DOUBLE PRECISION, intent(in) :: dts
-      INTEGER, intent(out) :: irot
-      DOUBLE PRECISION, DIMENSION(3,3) :: fsediff,fseacs,fseacs0
-      DOUBLE PRECISION, DIMENSION(3) :: evals
-      INTEGER :: j
+   SUBROUTINE aggregate_reset(ag)
 
+   TYPE(aggregate), INTENT(INOUT) :: ag
+
+   ag%fse = id3 ; ag%ax = id3
+   CALL fab_reset(ag%fab)
+   CALL odf_reset(ag%odf)
+
+   END SUBROUTINE aggregate_reset
+
+   SUBROUTINE aggregate_save(ag,m)
+
+   USE comvar, ONLY : texmod,fsemod,Fij
+
+   TYPE(aggregate), INTENT(INOUT) :: ag
+   INTEGER, INTENT(IN) :: m
+
+   Fij(:,:,m) = ag%fse
+   IF(fsemod > 0) RETURN
+   IF(texmod == 0) CALL fab_save(ag%fab,m)
+   IF(texmod > 0) CALL odf_save(ag%odf,m)
+
+   END SUBROUTINE aggregate_save
+
+   SUBROUTINE aggregate_load(ag,m)
+
+   USE comvar, ONLY : texmod,fsemod,Fij
+
+   TYPE(aggregate), INTENT(INOUT) :: ag
+   INTEGER, INTENT(IN) :: m
+
+   ag%fse = Fij(:,:,m) ; ag%ax = id3
+   IF(fsemod > 0) RETURN
+   IF(texmod == 0) CALL fab_load(ag%fab,m)
+   IF(texmod > 0) CALL odf_load(ag%odf,m)
+
+   END SUBROUTINE aggregate_load
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Size of an increment: the largest of the strain and of 1/4 of the angle!!!
+!!! of rotation of the flow (radians), so that 1% of strain is at most 0.04!!!
+!!! radians of rotation. eps = maxstrain(a)                                !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   PURE DOUBLE PRECISION FUNCTION incsize(a,eps)
+
+   DOUBLE PRECISION, INTENT(IN) :: a(3,3),eps
+
+   incsize = MAX(eps,0.125d0*SQRT((a(3,2)-a(2,3))**2 + (a(1,3)-a(3,1))**2 + (a(2,1)-a(1,2))**2))
+
+   END FUNCTION incsize
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Variance of a sum of increments a1 + a2 + ... with sizes s1, s2, ... : !!!
+!!!    v = s1*(a1/s1 - g)**2 + s2*(a2/s2 - g)**2 + ...                     !!!
+!!! where g = (a1 + a2 + ...)/(s1 + s2 + ...). It is 0 if all the velocity !!!
+!!! gradients, divided by the strain rate, are equal. When two sums are    !!!
+!!! added, their variance is v1 + v2 + varsum(a1,s1,a2,s2)                 !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   PURE DOUBLE PRECISION FUNCTION varsum(a1,s1,a2,s2)
+
+   DOUBLE PRECISION, INTENT(IN) :: a1(3,3),s1,a2(3,3),s2
+
+   varsum = SUM((a2*s1 - a1*s2)**2)/MAX(s1*s2*(s1+s2),1d-60)
+
+   END FUNCTION varsum
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! subroutine STRAIN - deform aggregate m, with rocktype rt, with one     !!!
+!!! increment                                                              !!!
+!!!    a     velocity gradient * time                                      !!!
+!!!    ac    part of a accommodated by dislocation creep                   !!!
+!!!    size  size (incsize) of a and of ac, and variance of a (0 if a is   !!!
+!!!          not a sum of increments)                                      !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE strain(ag,m,rt,a,ac,size)
+
+   USE comvar, ONLY : texmod,fsemod
+
+   TYPE(aggregate), INTENT(INOUT) :: ag
+   INTEGER, INTENT(IN) :: m,rt
+   DOUBLE PRECISION, INTENT(IN) :: a(3,3),ac(3,3),size(3)
+
+   DOUBLE PRECISION :: h,ds,v,m1(3,3),md(3,3),b(3,3),bs(3,3),r1(3,3),q(3,3)
+   INTEGER :: k,nsub,irot
+   LOGICAL :: lpo,fluid
+
+!!! Step 1: D-Rex computes the fabric of all the phases, except ringwoodite that is almost isotropic. The creep mechanisms
+!!! other than dislocation creep rotate the crystals
+   lpo = texmod == 0 .AND. fsemod == 0 .AND. rt /= 3
+   fluid = lpo .AND. ANY(a /= ac)
+
+!!! Step 2: divide the increment in nsub parts not larger than dsmax, and find the change of the FSE in each of them
+   nsub = MAX(1,CEILING(size(1)/dsmax*(1d0-1d-9)))
+   h = 1d0/nsub
+   m1 = expgrad(h*a)
+   IF(fluid) md = expgrad(h*(a-ac))
+   b = h*ac
+   ds = h*size(2)
+
+   DO k = 1, nsub
+
+!!! Step 3: texture with ODFTEX
+      IF(texmod > 0) CALL odftex_step(ag%odf,rt,b,ds,ag%fse)
+
+!!! Step 4: rotation q due to the creep mechanisms other than dislocation creep
       irot = 0
+      IF(fluid) CALL fluid_rotation(ag,md,q,irot)
 
-      !Skip undeformed FSE
-      IF(fse0(1,1) == 1d0 .AND. fse0(2,2) == 1d0 .AND. fse0(3,3) == 1d0) RETURN
+!!! Step 5: finite strain tensor
+      ag%fse = MATMUL(m1,ag%fse)
+      IF(.NOT. lpo) CYCLE
 
-      !Eigenvectors of the initial fse and of the fse after the diffusion deformation
-      CALL eigen_fse(fse0,fseacs0,evals,1,ok)
-      IF(ok) THEN
-         CALL fse_step(ll,dts,fse0,fsediff)
-         CALL eigen_fse(fsediff,fseacs,evals,1,ok)
-      END IF
-      IF(.NOT. ok) THEN ; irot = 2 ; RETURN ; END IF
-
-      !Cosine direction matrix between pair of eigenvectors of fseacs0 and fseacs 
-      Q = MATMUL(TRANSPOSE(fseacs0),fseacs)
-
-      !Check if semiaxis is too far, then choose its other half
-      DO j = 1, 3 
-         IF(Q(j,j) < 0d0) fseacs(:,j) = -fseacs(:,j)
-      END DO
-
-      !Q = f1*f2' --> First rotate forward with f1, then rotate backward with f2
-      Q = MATMUL(fseacs0,TRANSPOSE(fseacs))
-
-      !Check if too much rotation, which can be caused by swapping of semiaxes
-      !after deformation (an ellipsoidal fse which becomes spherical and then
-      !ellipsoidal again)
-      IF(Q(1,1) >= 0.5d0 .AND. Q(2,2) >= 0.5d0 .AND. Q(3,3) >= 0.5d0) irot = 1
-
-      END SUBROUTINE fluid_rotation
-
-      !!! Add the strain increment of this cycle to those not yet applied to the fabric
-      !!!    acL   = sum of the velocity gradients multiplied by the time (only the part of dislocation creep)
-      !!!    acstr = sum of the strain increments
-      !!!    acrot = product of the rotations due to the other creep mechanisms (quaternion)
-      SUBROUTINE strain_accumulate
-
-      DOUBLE PRECISION :: ds
-      REAL(wk) :: p(1,4),r(1,4)
-      DOUBLE PRECISION :: r1(1,3,3)
-
-      !Step 1: deform the FSE. This is done at every cycle
-      fse0 = Fij(:,:,m)
-      CALL fse_step(ll,dt,fse0,fse)
-
-      !Step 2: rotation of the crystals due to the creep mechanisms other than dislocation creep
-      irot = 0
-      IF(fractdisl < 1d0) CALL fluid_rotation(dt*(1d0-fractdisl),irot)
-
+!!! Step 6: if the FSE is too long the fabric is always the initial one
       IF(irot == 2) THEN
-
-         !FSE too big: reset the fabric
-         CALL fab_reset(m)
-
-      ELSE
-
-         !Step 3: if the sum would exceed dsmax with this cycle, update the fabric with the previous increments
-         ds = dt*fractdisl*epsnot(tid)
-         IF(acstr(m) > 0d0 .AND. acstr(m)+ds > dsmax) CALL strain_flush(m)
-
-         !Step 4: add the increment of this cycle
-         acL(:,:,m) = acL(:,:,m) + ll*dt*fractdisl
-         acstr(m) = acstr(m) + ds
-
-         !Step 5: add the rotation of step 2
-         IF(irot == 1) THEN
-            r1(1,:,:) = Q
-            CALL acs2quat(1,r1,p)
-            r(1,:) = REAL(acrot(:,m),wk)
-            CALL fab_qrotate(1,p,r)
-            acrot(:,m) = r(1,:)
-         END IF
-
+         CALL fab_reset(ag%fab)
+         CYCLE
       END IF
 
-      Fij(:,:,m) = fse
+!!! Step 7: strain by dislocation creep in the frame of the crystals. This frame rotates during the increment: mean of the
+!!! strain in the initial and final frames
+      bs = b
+      IF(ag%fab%rot) bs = MATMUL(TRANSPOSE(ag%fab%r),MATMUL(b,ag%fab%r))
+      IF(irot == 1) THEN
+         r1 = MATMUL(q,ag%fab%r)
+         bs = 0.5d0*(bs + MATMUL(TRANSPOSE(r1),MATMUL(b,r1)))
+         ag%fab%r = r1 ; ag%fab%rot = .TRUE.
+      END IF
 
-      END SUBROUTINE strain_accumulate
+!!! Step 8: add it to the previous increments. If the sum would be too large, or if the velocity gradients are too different,
+!!! apply first the previous ones to the crystals
+      v = size(3)
+      IF(ag%fab%s > 0d0) THEN
+         v = v + ag%fab%v + varsum(ag%fab%a,ag%fab%s,bs,ds)
+         IF(ag%fab%s + ds > dsmax*(1d0+1d-9) .OR. v > dsvar) THEN
+            CALL fabric_step(ag,m,rt)
+            v = size(3)
+         END IF
+      END IF
+      ag%fab%a = ag%fab%a + bs
+      ag%fab%s = ag%fab%s + ds
+      ag%fab%v = v
 
-      !!! 4th order Runge-Kutta step for the finite strain tensor
-      SUBROUTINE fse_step(lt,dts,f0,f1)
-
-      DOUBLE PRECISION, intent(in) :: lt(3,3),dts,f0(3,3)
-      DOUBLE PRECISION, intent(out) :: f1(3,3)
-      DOUBLE PRECISION, DIMENSION(3,3) :: k1,k2,k3,k4
-
-      k1 = MATMUL(lt,f0)*dts
-      k2 = MATMUL(lt,f0 + 0.5d0*k1)*dts
-      k3 = MATMUL(lt,f0 + 0.5d0*k2)*dts
-      k4 = MATMUL(lt,f0 + k3)*dts
-      f1 = f0 + (k1/2d0+k2+k3+k4/2d0)/3d0
-
-      END SUBROUTINE fse_step
+   END DO
 
    END SUBROUTINE strain
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! Update the fabric with the accumulated strain increments               !!!
-!!! To be called before rocktype(m) changes and before using the fabric    !!!
+!!! subroutine STRAIN_END - apply the strain increments that have not been !!!
+!!! applied to the crystals yet, and rotate the crystals to the external   !!!
+!!! frame                                                                  !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE strain_flush(m)
+   SUBROUTINE strain_end(ag,m,rt)
 
-   USE comvar
-   USE fabstore
+   USE comvar, ONLY : texmod,fsemod
 
-   IMPLICIT NONE
+   TYPE(aggregate), INTENT(INOUT) :: ag
+   INTEGER, INTENT(IN) :: m,rt
 
-   INTEGER, intent(in) :: m
-   INTEGER :: ip,k
-   DOUBLE PRECISION :: a(3,3),ee(3,3),ev(3,3),va(3),ds
-   REAL(wk) :: ew(6),om(3),p(1,4),q(size,4),f(size)
-   LOGICAL :: rot
+   IF(texmod > 0 .OR. fsemod > 0 .OR. rt > 5 .OR. rt == 3) RETURN
+   IF(ag%fab%s > 1d-6*dsmax) CALL fabric_step(ag,m,rt)
+   CALL fab_external(ag%fab,nphases(rt))
 
-   IF(.NOT. accumulate) RETURN
-   rot = ANY(acrot(2:4,m) /= 0d0)
-   IF((acstr(m) <= 0d0 .AND. .NOT. rot) .OR. rocktype(m) > 5 .OR. rocktype(m) == 3) RETURN
+   END SUBROUTINE strain_end
 
-!!! Step 1: total strain of the accumulated increments (largest eigenvalue of its symmetric part), and total rotation
-   a = acL(:,:,m)
-   ee = 0.5d0*(a+TRANSPOSE(a))
-   CALL DSYEVQ3(ee,ev,va)
-   ds = MAXVAL(ABS(va))
-   p(1,:) = REAL(acrot(:,m),wk)
+   !!! Number of phases with fabric: enstatite is computed only in the upper mantle
+   INTEGER FUNCTION nphases(rt)
+   USE comvar, ONLY : Xol
+   INTEGER, INTENT(IN) :: rt
+   nphases = 1
+   IF(rt == 1 .AND. Xol(1) < 1d0) nphases = 2
+   END FUNCTION nphases
 
-!!! Step 2: update the fabric of the main phase (ip = 1) and of the minor phase (ip = 2, only in the upper mantle) with
-!!! one step of D-Rex, then rotate the crystals
-   DO ip = 1, 2
-
-      IF(ip == 2 .AND. (rocktype(m) /= 1 .OR. Xol(1) >= 1d0)) EXIT
-      CALL fab_get(ip,m,q,f)
-      IF(ds > 0d0) THEN
-         ew = REAL((/ a(1,1),a(2,2),a(3,3),0.5d0*(a(2,3)+a(3,2)),0.5d0*(a(1,3)+a(3,1)),0.5d0*(a(1,2)+a(2,1)) /)/ds,wk)
-         om = REAL((/ a(3,2)-a(2,3),a(1,3)-a(3,1),a(2,1)-a(1,2) /)/ds/2d0,wk)
-         k = rocktype(m) ; IF(ip == 2) k = 6
-         CALL fab_step(k,size,ew,om,REAL(ds,wk),q,f)
-      END IF
-      IF(rot) CALL fab_qrotate(size,p,q)
-      IF(notfinite(DBLE(SUM(f))) .OR. notfinite(DBLE(SUM(q)))) THEN
-         print *,"acs or odf Nan at",m,rocktype(m),mx1(m),mx2(m)
-         CALL fab_reset(m)
-         Fij(:,:,m) = 0d0; Fij(1,1,m) = 1d0; Fij(2,2,m) = 1d0 ; Fij(3,3,m) = 1d0
-         RETURN
-      END IF
-      CALL fab_put(ip,m,q,f)
-
-   END DO
-
-!!! Step 3: start a new sum
-   acL(:,:,m) = 0d0 ; acstr(m) = 0d0 ; acrot(:,m) = (/ 1d0,0d0,0d0,0d0 /)
-
-   END SUBROUTINE strain_flush
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE eigen(m,fse,evects,evals,stretchmod)
-
-   USE comvar
-   USE fabstore
-
-   IMPLICIT NONE
-
-   INTEGER :: m,stretchmod
-   DOUBLE PRECISION, DIMENSION(3,3) :: fse,evects
-   DOUBLE PRECISION, DIMENSION(3) :: evals
-   LOGICAL :: ok
-
-   CALL eigen_fse(fse,evects,evals,stretchmod,ok)
-
-   !!! Reset LPO and FSE of aggregate
-   IF(.NOT. ok) THEN
-     if(texmod == 0 ) CALL fab_reset(m)
-     fse = 0d0; fse(1,1) = 1d0; fse(2,2) = 1d0 ; fse(3,3) = 1d0
+   !!! Step of D-Rex. Reset the aggregate if the result is not a number
+   SUBROUTINE fabric_step(ag,m,rt)
+   TYPE(aggregate), INTENT(INOUT) :: ag
+   INTEGER, INTENT(IN) :: m,rt
+   CALL fab_update(ag%fab,rt,nphases(rt))
+   IF(notfinite(DBLE(SUM(ag%fab%em)))) THEN
+      print *,"acs or odf Nan at",m,rt
+      CALL fab_reset(ag%fab)
+      ag%fse = id3
    END IF
-
-   END SUBROUTINE eigen 
+   END SUBROUTINE fabric_step
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! Semiaxes of the finite strain ellipsoid, from smallest to biggest      !!!
-!!! ok = .FALSE. (with evals = 1, evects = identity) if the FSE is too big !!!
+!!! subroutine FLUID_ROTATION - the deformation by the creep mechanisms    !!!
+!!! other than dislocation creep (md) rotates the crystals together with   !!!
+!!! the axes of the FSE. q = rotation from the old to the new axes         !!!
+!!! irot = 0: no rotation ; 1: rotation q ; 2: FSE too long                !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE eigen_fse(fse,evects,evals,stretchmod,ok)
+   SUBROUTINE fluid_rotation(ag,md,q,irot)
 
-   IMPLICIT NONE
+   TYPE(aggregate), INTENT(INOUT) :: ag
+   DOUBLE PRECISION, INTENT(IN) :: md(3,3)
+   DOUBLE PRECISION, INTENT(OUT) :: q(3,3)
+   INTEGER, INTENT(OUT) :: irot
 
-   INTEGER, intent(in) :: stretchmod
-   DOUBLE PRECISION, intent(in) :: fse(3,3)
-   DOUBLE PRECISION, intent(out) :: evects(3,3),evals(3)
-   LOGICAL, intent(out) :: ok
+   DOUBLE PRECISION :: v0(3,3),lam0(3),lam(3)
+   INTEGER :: j
 
-   INTEGER :: j,ti(1)
-   DOUBLE PRECISION, DIMENSION(3,3) :: dum,V2
-   DOUBLE PRECISION, DIMENSION(3) :: evals2
-   
-   !Left stretch tensor
-   IF(stretchmod == 1) V2 = MATMUL(fse,TRANSPOSE(fse))
-   !Right stretch tensor
-   IF(stretchmod == 2) V2 = MATMUL(TRANSPOSE(fse),fse)
-   CALL DSYEVQ3(V2,dum,evals2)
+   irot = 0
 
-   ok = .NOT. (MINVAL(evals2)<0d0 .OR. MAXVAL(evals2)>1e+8)
+   !Skip undeformed FSE
+   IF(ag%fse(1,1) == 1d0 .AND. ag%fse(2,2) == 1d0 .AND. ag%fse(3,3) == 1d0) RETURN
 
-   IF(.NOT. ok) THEN
-      evals = 1d0
-      evects = 0d0 ; evects(1,1) = 1d0 ; evects(2,2) = 1d0 ; evects(3,3) = 1d0
+   !Step 1: axes of the FSE before (v0) and after (ax) this deformation. The search starts from those of the previous
+   !increment, which are already very close
+   CALL fse_axes(ag%fse,ag%ax,lam0)
+   v0 = ag%ax
+   CALL fse_axes(MATMUL(md,ag%fse),ag%ax,lam)
+   IF(MAX(lam0(3),lam(3)) > 1d8) THEN
+      irot = 2
       RETURN
    END IF
 
-   !Sort semiaxes from smallest to biggest
-   DO j = 1,3
-      ti = MINLOC(evals2) 
-      evects(:,j) = dum(:,ti(1))
-      evals(j) = evals2(ti(1))**0.5d0
-      evals2(ti(1))= 1d60
+   !Step 2: an axis has no sign: of its two halves, choose the one closer to the old axis
+   DO j = 1, 3
+      IF(SUM(v0(:,j)*ag%ax(:,j)) < 0d0) ag%ax(:,j) = -ag%ax(:,j)
    END DO
 
-   END SUBROUTINE eigen_fse
+   !Step 3: no rotation if it is too large. This happens when two axes swap (an ellipsoid that becomes spherical and then
+   !an ellipsoid again)
+   q = MATMUL(ag%ax,TRANSPOSE(v0))
+   IF(q(1,1) >= 0.5d0 .AND. q(2,2) >= 0.5d0 .AND. q(3,3) >= 0.5d0) irot = 1
+
+   END SUBROUTINE fluid_rotation
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! subroutine FSE_AXES - axes of the finite strain ellipsoid of the tensor!!!
+!!! f, from the shortest to the longest: eigenvectors (columns of v) and   !!!
+!!! eigenvalues (lam, squares of the semiaxes) of f*f'                     !!!
+!!!                                                                        !!!
+!!! Jacobi method: f*f' is written in the frame v given in input, and then !!!
+!!! each rotation of v sets to 0 one of its components out of the diagonal.!!!
+!!! If v is already close to the solution, one or two loops are sufficient !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE fse_axes(f,v,lam)
+
+   DOUBLE PRECISION, INTENT(IN) :: f(3,3)
+   DOUBLE PRECISION, INTENT(INOUT) :: v(3,3)
+   DOUBLE PRECISION, INTENT(OUT) :: lam(3)
+
+   !Rotation k is in the plane of the axes i1(k),i2(k). k1(k),k2(k) = the other two planes
+   INTEGER, PARAMETER :: i1(3) = (/ 1,1,2 /), i2(3) = (/ 2,3,3 /), k1(3) = (/ 2,1,1 /), k2(3) = (/ 3,3,2 /)
+   DOUBLE PRECISION :: g(3,3),e(3),t,t2,c,s,x(3),y
+   INTEGER :: it,i,k,p,q
+   LOGICAL :: done
+
+   !Step 1: f*f' in the frame v: components on the diagonal (lam) and out of it (e(k) = component i1(k),i2(k))
+   g = MATMUL(TRANSPOSE(v),f)
+   DO k = 1, 3
+      lam(k) = g(k,1)*g(k,1) + g(k,2)*g(k,2) + g(k,3)*g(k,3)
+      e(k) = g(i1(k),1)*g(i2(k),1) + g(i1(k),2)*g(i2(k),2) + g(i1(k),3)*g(i2(k),3)
+   END DO
+
+   !Step 2: rotations about the three axes, until the angles still needed are smaller than 1e-7 radians. The angle is about
+   !e/(difference of the eigenvalues): in this way the axes are precise also when the FSE is almost a sphere
+   DO it = 1, 30
+      done = .TRUE.
+      DO k = 1, 3
+         p = i1(k) ; q = i2(k)
+         y = lam(q) - lam(p)
+         IF(e(k)**2 <= 1d-14*y*y + 1d-30*lam(p)*lam(q)) CYCLE
+         done = .FALSE.
+         !Tangent t, cosine c and sine s of the angle that sets e(k) to 0
+         IF(ABS(e(k)) < 0.02d0*ABS(y)) THEN
+            !Small angle: series of the formulas used below, faster and with the same precision
+            t = e(k)/y ; t2 = t*t
+            t = t*(1d0 - t2*(1d0 - t2*(2d0 - 5d0*t2))) ; t2 = t*t
+            c = 1d0 - t2*(0.5d0 - t2*(0.375d0 - 0.3125d0*t2))
+         ELSE
+            t = 0.5d0*y/e(k)
+            t = SIGN(1d0,t)/(ABS(t)+SQRT(t*t+1d0))
+            c = 1d0/SQRT(t*t+1d0)
+         END IF
+         s = t*c
+         !Components in the new axes
+         lam(p) = lam(p) - t*e(k) ; lam(q) = lam(q) + t*e(k) ; e(k) = 0d0
+         y = e(k1(k)) ; e(k1(k)) = c*y - s*e(k2(k)) ; e(k2(k)) = s*y + c*e(k2(k))
+         DO i = 1, 3
+            y = v(i,p) ; v(i,p) = c*y - s*v(i,q) ; v(i,q) = s*y + c*v(i,q)
+         END DO
+      END DO
+      IF(done) EXIT
+   END DO
+
+   !Step 3: order of the axes
+   DO k = 1, 3
+      p = MERGE(2,1,k == 2)
+      IF(lam(p) > lam(p+1)) THEN
+         y = lam(p) ; lam(p) = lam(p+1) ; lam(p+1) = y
+         x = v(:,p) ; v(:,p) = v(:,p+1) ; v(:,p+1) = x
+      END IF
+   END DO
+
+   END SUBROUTINE fse_axes
+
+   !!! Exponential of the tensor a: change of the finite strain tensor for a constant velocity gradient. The error of the
+   !!! series is < 1e-8 with an increment of 2.5% (dsmax)
+   PURE FUNCTION expgrad(a) RESULT(b)
+   DOUBLE PRECISION, INTENT(IN) :: a(3,3)
+   DOUBLE PRECISION :: b(3,3),a2(3,3)
+   a2 = MATMUL(a,a)
+   b = id3 + a + 0.5d0*a2 + MATMUL(a2,a/6d0 + a2/24d0 + MATMUL(a2,a)/120d0)
+   END FUNCTION expgrad
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! subroutine ODFTEX_STEP - texture after a strain increment ac by        !!!
+!!! dislocation creep, of size sinc (see odfdrx.f90)                       !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE odftex_step(od,rt,ac,sinc,fse)
+
+   USE comvar, ONLY : lambda,Mob
+
+   TYPE(odfaggr), INTENT(INOUT) :: od
+   INTEGER, INTENT(IN) :: rt
+   DOUBLE PRECISION, INTENT(IN) :: ac(3,3),sinc
+   DOUBLE PRECISION, INTENT(INOUT) :: fse(3,3)
+
+   DOUBLE PRECISION :: s,rlam,qh(4),ee(3,3),ec(3,3),es(5),r(3,3),v(3,3),lam(3)
+   LOGICAL :: limited
+
+   !Step 1: strain = square root of the second invariant of the strain tensor
+   ee = 0.5d0*(ac + TRANSPOSE(ac))
+   s = SQRT(0.5d0*SUM(ee**2))
+   IF(.NOT. s > 0d0) RETURN
+   rlam = lambda(rt)
+
+   !Step 2: limits the FSE to prevent excessively concentrated textures: when it is too long only the
+   !rotation of the flow is applied
+   limited = .FALSE.
+   IF(.NOT. odf_fsesmall(fse,Mob(rt))) THEN
+      v = id3
+      CALL fse_axes(fse,v,lam)
+      IF(lam(3) > 1d8) THEN
+         fse = id3
+      ELSE
+         limited = 0.5d0*LOG(lam(3)/lam(2)) > Mob(rt) .OR. 0.5d0*LOG(lam(2)/lam(1)) > Mob(rt)
+      END IF
+   END IF
+
+   !Step 3: frame at the middle of the step. The rotation of the flow is half the vorticity (axial vector of the spin)
+   qh = odf_rotvec(0.25d0*(/ ac(3,2)-ac(2,3), ac(1,3)-ac(3,1), ac(2,1)-ac(1,2) /))
+   od%q = odf_qmul(qh,od%q)
+
+   !Step 4: add the strain, with the components in the rotating frame (ec). If the sum would exceed odfstep, apply first the
+   !strain of the previous increments to the crystals
+   IF(.NOT. limited) THEN
+      IF(od%size + sinc > odfstep*(1d0 + 1d-6)) CALL odf_flush(od,rlam)
+      r = odf_rotmat(od%q)
+      ec = MATMUL(TRANSPOSE(r),MATMUL(ee,r))
+      es = (/ ec(1,1)-ec(3,3),ec(2,2)-ec(3,3),ec(2,3),ec(1,3),ec(1,2) /)
+      od%es = od%es + es
+      od%em = od%em + (od%s + 0.5d0*s)*es
+      od%s = od%s + s
+      od%size = od%size + sinc
+   END IF
+
+   !Step 5: frame at the end of the step
+   od%q = odf_qmul(qh,od%q)
+
+   END SUBROUTINE odftex_step
+
+   END MODULE deform

@@ -46,19 +46,22 @@
 !!! Calculates elastic tensor cav_{ijkl} for an aggregate using Voigt-Reuss averaging  !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE tensorscalc(m,mtk,mpgpa,Sav1)
+   SUBROUTINE tensorscalc(ag,m,mtk,mpgpa,Sav1)
 
    USE comvar
-   USE fabstore
-   USE odfstore
+   USE deform
 
    IMPLICIT NONE
+
+   TYPE(aggregate) :: ag
+   ! fabric of aggregate m. For D-Rex call strain_end before, so that the crystals are in the external frame
 
    INTEGER :: i,j,m
    DOUBLE PRECISION :: mtk,mpgpa
    DOUBLE PRECISION, DIMENSION(6,6) :: C0,Cav,CMP,CMP0,Sav1,CMP6,Voigt,Reuss,C1,CMP1
-   DOUBLE PRECISION, DIMENSION(size) :: f1_ol,f1_opx
-   DOUBLE PRECISION, DIMENSION(size,3,3) :: acs_ol,acs_opx
+   REAL(wk), DIMENSION(size) :: f1
+   REAL(wk), DIMENSION(size,3,3) :: acs1
+   ! volume fractions and direction cosines of the crystals of one phase
 
    !All 4th order tensors are 6x6 matrices with the index convention of l1,l2 
 
@@ -95,13 +98,13 @@
          CALL odf_addopx(1d0-Xol(1),C1,C0)
          CALL odf_addopx(1d0-Xol(1),CMP1,CMP0)
       END IF
-      CALL odf_getacs(m,lambda(1),acs_ol,f1_ol)
-      CALL Caverage(size,1d0,f1_ol,acs_ol,fractvoigt,C0,CMP0,Cav,CMP)
+      CALL odf_getacs(ag%odf,lambda(1),acs1,f1)
+      CALL Caverage(size,1d0,f1,acs1,fractvoigt,C0,CMP0,Cav,CMP)
 
    ELSE
 
-      CALL fab_getacs(1,m,acs_ol,f1_ol)
-      CALL Caverage(size,Xol(rocktype(m)),f1_ol,acs_ol,fractvoigt,C0,CMP0,Cav,CMP)
+      CALL fab_getacs(ag%fab,1,acs1,f1)
+      CALL Caverage(size,Xol(rocktype(m)),f1,acs1,fractvoigt,C0,CMP0,Cav,CMP)
 
    END IF
 
@@ -113,8 +116,8 @@
    
    IF(rocktype(m) == 1) THEN
 
-      CALL fab_getacs(2,m,acs_opx,f1_opx)
-      CALL Caverage(size,1d0-Xol(rocktype(m)),f1_opx,acs_opx,fractvoigt,C0,CMP0,Cav,CMP)
+      CALL fab_getacs(ag%fab,2,acs1,f1)
+      CALL Caverage(size,1d0-Xol(rocktype(m)),f1,acs1,fractvoigt,C0,CMP0,Cav,CMP)
 
    ELSE
 
@@ -142,12 +145,12 @@
       IF(notfinite(Cav(1,1))) THEN ; print *,"Cav Nan at"
       ELSE ; print *,"Cav too large at" ; END IF
 
-      write(*,'(2i10,8f17.6)') m,rocktype(m),mx1(m),mx2(m),mx3(m),mtk,mpgpa,sum(f1_ol),Cav(1,1)
+      write(*,'(2i10,8f17.6)') m,rocktype(m),mx1(m),mx2(m),mx3(m),mtk,mpgpa,Cav(1,1)
 
       IF(texmod == 0 ) THEN
-         CALL fab_reset(m)
+         CALL fab_reset(ag%fab)
       ELSE
-         CALL odf_reset(m)
+         CALL odf_reset(ag%odf)
       END IF
 
       goto 10
@@ -196,19 +199,174 @@
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! Add to Cav (stiffness) and CMP (compliance) the average over n crystals!!!
 !!! of the single crystal tensors C0 and CMP0 rotated in the external frame!!!
-!!!                                                                        !!!
-!!! With k(a,I) = products of direction cosines, the rotated tensor is     !!!
-!!! C(I,J) = SUM_ab k(a,I)*C0(a,b)*k(b,J), the same as the 8 nested loops  !!!
-!!! over Cijkl. Null C0(a,b) are skipped, so that any crystal symmetry can !!!
-!!! be used, and k is common to stiffness and compliance.                  !!!
+!!! w = fraction of this phase in the aggregate ; f = volume fractions of  !!!
+!!! the crystals                                                           !!!
+!!! acs(k,p,j) = cosine of the angle between the pth crystallographic axis !!!
+!!! of crystal k and the jth external axis                                 !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE Caverage(n,w,f,acss,fvoigt,C0,CMP0,Cav,CMP)
+   SUBROUTINE Caverage(n,w,f,acs,fvoigt,C0,CMP0,Cav,CMP)
+
+   USE fabric_kind, ONLY : wk
 
    IMPLICIT NONE
 
    INTEGER, intent(in) :: n
-   DOUBLE PRECISION, intent(in) :: w,f(n),acss(n,3,3),fvoigt,C0(6,6),CMP0(6,6)
+   REAL(wk), intent(in) :: f(n),acs(n,3,3)
+   DOUBLE PRECISION, intent(in) :: w,fvoigt,C0(6,6),CMP0(6,6)
+   DOUBLE PRECISION, intent(inout) :: Cav(6,6),CMP(6,6)
+   DOUBLE PRECISION :: s(15,3),d(6,6)
+
+   !Crystals with orthorhombic (or higher) symmetry: the average comes from 45 sums over the crystals, the same for
+   !stiffness and compliance. All the crystals of the elastic database are of this type
+   IF(ortho(C0) .AND. ortho(CMP0)) THEN
+      CALL axesmean(n,acs,f,s)
+      IF(fvoigt > 0d0) THEN ; CALL orthomean(s,C0,d)   ; Cav = Cav + w*d ; END IF
+      IF(fvoigt < 1d0) THEN ; CALL orthomean(s,CMP0,d) ; CMP = CMP + w*d ; END IF
+   ELSE
+      CALL Caverage_any(n,w,f,acs,fvoigt,C0,CMP0,Cav,CMP)
+   END IF
+
+   CONTAINS
+
+      !!! .TRUE. if the components that are 0 with orthorhombic symmetry are 0
+      LOGICAL FUNCTION ortho(C)
+      DOUBLE PRECISION, intent(in) :: C(6,6)
+      ortho = ALL(C(1:3,4:6) == 0d0) .AND. ALL(C(4:6,1:3) == 0d0) .AND. &
+              C(4,5) == 0d0 .AND. C(4,6) == 0d0 .AND. C(5,6) == 0d0 .AND. &
+              C(5,4) == 0d0 .AND. C(6,4) == 0d0 .AND. C(6,5) == 0d0
+      END FUNCTION ortho
+
+   END SUBROUTINE Caverage
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Mean products of the crystal axes: s(:,p) = mean over the n crystals   !!!
+!!! of a_i*a_j*a_k*a_l, where a is the p-th axis. The 15 different products!!!
+!!! are 1111,2222,3333, 1122,1133,2233, 1112,1113,1222,2223,1333,2333,     !!!
+!!! 1123,1223,1233                                                         !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE axesmean(n,acs,f,s)
+
+   USE fabric_kind, ONLY : wk
+
+   IMPLICIT NONE
+
+   INTEGER, intent(in) :: n
+   REAL(wk), intent(in) :: acs(n,3,3),f(n)
+   DOUBLE PRECISION, intent(out) :: s(15,3)
+
+   INTEGER, PARAMETER :: nb = 128
+   REAL(wk) :: x,y,z,xx,yy,zz
+   REAL(wk) :: s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15
+   INTEGER :: i,p,i0
+
+   !The crystals are divided in blocks, so that the sums in single precision remain accurate
+   s = 0d0
+   DO p = 1, 3 ; DO i0 = 0, n-1, nb
+      s1 = 0 ; s2 = 0 ; s3 = 0 ; s4 = 0 ; s5 = 0 ; s6 = 0 ; s7 = 0 ; s8 = 0
+      s9 = 0 ; s10 = 0 ; s11 = 0 ; s12 = 0 ; s13 = 0 ; s14 = 0 ; s15 = 0
+!$omp simd private(x,y,z,xx,yy,zz) reduction(+:s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15)
+      DO i = i0+1, MIN(i0+nb,n)
+         x = acs(i,p,1) ; y = acs(i,p,2) ; z = acs(i,p,3)
+         !Squares of the components, multiplied by the volume of the crystal
+         xx = f(i)*x*x ; yy = f(i)*y*y ; zz = f(i)*z*z
+         s1  = s1  + xx*x*x ; s2  = s2  + yy*y*y ; s3  = s3  + zz*z*z
+         s4  = s4  + xx*y*y ; s5  = s5  + xx*z*z ; s6  = s6  + yy*z*z
+         s7  = s7  + xx*x*y ; s8  = s8  + xx*x*z ; s9  = s9  + yy*x*y
+         s10 = s10 + yy*y*z ; s11 = s11 + zz*x*z ; s12 = s12 + zz*y*z
+         s13 = s13 + xx*y*z ; s14 = s14 + yy*x*z ; s15 = s15 + zz*x*y
+      END DO
+      s(:,p) = s(:,p) + (/ s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15 /)
+   END DO ; END DO
+
+   END SUBROUTINE axesmean
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Mean over the crystals of an orthorhombic tensor C0 (stiffness or      !!!
+!!! compliance), from the mean products s of the crystal axes. With        !!!
+!!!                                                                        !!!
+!!!    N(p)_ijkl   = <a_i a_j a_k a_l>       a = axis p                    !!!
+!!!    M(pq)_ijkl  = <a_i a_j b_k b_l + b_i b_j a_k a_l>/2   a,b = axes p,q!!!
+!!!                                                                        !!!
+!!! the mean of the rotated tensor is                                      !!!
+!!!                                                                        !!!
+!!!    C_ijkl = SUM_p  C_pp N(p)_ijkl                                      !!!
+!!!           + SUM_pq 2*C_pq M(pq)_ijkl + 2*G_pq (M(pq)_ikjl + M(pq)_iljk)!!!
+!!!                                                                        !!!
+!!! where pq = 23,13,12 and G_pq = C44,C55,C66. The three axes are normal  !!!
+!!! to each other (a_i a_j + b_i b_j + c_i c_j = 1 if i = j, 0 otherwise)  !!!
+!!! and therefore the M come from the N:                                   !!!
+!!!                                                                        !!!
+!!!    R(p) = (SUM_m N(p)_ijmm d_kl + d_ij SUM_m N(p)_mmkl)/2 - N(p)_ijkl  !!!
+!!!    M(23) = (R(2)+R(3)-R(1))/2 , M(13) = (R(1)+R(3)-R(2))/2 , ...       !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE orthomean(s,C0,C)
+
+   IMPLICIT NONE
+
+   DOUBLE PRECISION, INTENT(IN) :: s(15,3),C0(6,6)
+   DOUBLE PRECISION, INTENT(OUT) :: C(6,6)
+
+   INTEGER, PARAMETER :: i1(6) = (/ 1,2,3,2,3,1 /), i2(6) = (/ 1,2,3,3,1,2 /) ! indices ij of each row
+   INTEGER, PARAMETER :: ij(3,3) = RESHAPE((/ 1,6,5,6,2,4,5,4,3 /),(/3,3/))
+   !Position in s of the product of two pairs of indices
+   INTEGER, PARAMETER :: t(6,6) = RESHAPE((/ 1, 4, 5,13, 8, 7, &
+                                             4, 2, 6,10,14, 9, &
+                                             5, 6, 3,12,11,15, &
+                                            13,10,12, 6,15,14, &
+                                             8,14,11,15, 5,13, &
+                                             7, 9,15,14,13, 4 /),(/6,6/))
+   INTEGER :: a,b,p,i,j,k,l
+   DOUBLE PRECISION :: r(6,6,3),m(6,6,3),d(6,3),g(6,6),h(6,6)
+
+   !Step 1: R(p), with d = SUM_m N(p)_ijmm
+   DO p = 1, 3
+      DO a = 1, 6 ; d(a,p) = s(t(a,1),p) + s(t(a,2),p) + s(t(a,3),p) ; END DO
+      DO b = 1, 6 ; DO a = 1, 6
+         r(a,b,p) = -s(t(a,b),p)
+         IF(b <= 3) r(a,b,p) = r(a,b,p) + 0.5d0*d(a,p)
+         IF(a <= 3) r(a,b,p) = r(a,b,p) + 0.5d0*d(b,p)
+      END DO ; END DO
+   END DO
+
+   !Step 2: sum of the terms with N and with M(ijkl) (g), and of those with M(ikjl) + M(iljk) (h)
+   m(:,:,1) = 0.5d0*(r(:,:,2)+r(:,:,3)-r(:,:,1))   !M(23)
+   m(:,:,2) = 0.5d0*(r(:,:,1)+r(:,:,3)-r(:,:,2))   !M(13)
+   m(:,:,3) = 0.5d0*(r(:,:,1)+r(:,:,2)-r(:,:,3))   !M(12)
+   g = 2d0*(C0(2,3)*m(:,:,1) + C0(1,3)*m(:,:,2) + C0(1,2)*m(:,:,3))
+   h = 2d0*(C0(4,4)*m(:,:,1) + C0(5,5)*m(:,:,2) + C0(6,6)*m(:,:,3))
+
+   !Step 3: sum of all the terms
+   DO b = 1, 6 ; DO a = 1, b
+      i = i1(a) ; j = i2(a) ; k = i1(b) ; l = i2(b)
+      C(a,b) = C0(1,1)*s(t(a,b),1) + C0(2,2)*s(t(a,b),2) + C0(3,3)*s(t(a,b),3) + g(a,b) &
+             + h(ij(i,k),ij(j,l)) + h(ij(i,l),ij(j,k))
+      C(b,a) = C(a,b)
+   END DO ; END DO
+
+   END SUBROUTINE orthomean
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Same average as Caverage for crystals of any symmetry (about 30 times  !!!
+!!! slower)                                                                !!!
+!!!                                                                        !!!
+!!! With k(a,I) = products of direction cosines, the rotated tensor is     !!!
+!!! C(I,J) = SUM_ab k(a,I)*C0(a,b)*k(b,J), the same as the 8 nested loops  !!!
+!!! over Cijkl. Null C0(a,b) are skipped, and k is common to stiffness and !!!
+!!! compliance.                                                            !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE Caverage_any(n,w,f,acss,fvoigt,C0,CMP0,Cav,CMP)
+
+   USE fabric_kind, ONLY : wk
+
+   IMPLICIT NONE
+
+   INTEGER, intent(in) :: n
+   REAL(wk), intent(in) :: f(n),acss(n,3,3)
+   DOUBLE PRECISION, intent(in) :: w,fvoigt,C0(6,6),CMP0(6,6)
    DOUBLE PRECISION, intent(inout) :: Cav(6,6),CMP(6,6)
 
    INTEGER, PARAMETER :: nb = 128
@@ -216,8 +374,6 @@
    DOUBLE PRECISION :: k(nb,6,6)
    INTEGER :: i0,nn,i,a,j,p,q,r,s
 
-   !!! acs(k,j) = cosine of the angle between the kth crystallographic axes and
-   !the jth external axes 
    DO i0 = 0, n-1, nb
 
       nn = MIN(nb,n-i0)
@@ -229,12 +385,12 @@
             IF(a < 4) THEN
 !$omp simd
                DO i = 1, nn
-                  k(i,a,j) = acss(i0+i,p,r)*acss(i0+i,p,s)
+                  k(i,a,j) = DBLE(acss(i0+i,p,r))*acss(i0+i,p,s)
                END DO
             ELSE
 !$omp simd
                DO i = 1, nn
-                  k(i,a,j) = acss(i0+i,p,r)*acss(i0+i,q,s) + acss(i0+i,q,r)*acss(i0+i,p,s)
+                  k(i,a,j) = DBLE(acss(i0+i,p,r))*acss(i0+i,q,s) + DBLE(acss(i0+i,q,r))*acss(i0+i,p,s)
                END DO
             END IF
          END DO
@@ -283,7 +439,7 @@
 
       END SUBROUTINE addrot
 
-   END SUBROUTINE Caverage
+   END SUBROUTINE Caverage_any
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! Single crystal stiffness (C0) and compliance (CMP0) at the P-T of m    !!!

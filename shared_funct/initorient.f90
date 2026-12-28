@@ -14,14 +14,20 @@
 !!! n = n3**3 = number of crystals                                         !!!
 !!! acs0(i,k,j) = cosine of the angle between the kth crystallographic     !!!
 !!! axis of crystal i and the jth external axis                            !!!
+!!!                                                                        !!!
+!!! The np MPI processes share the work of orient_even (me = 0,...,np-1 is !!!
+!!! the number of this process). addup(k,f) = subroutine that adds the     !!!
+!!! arrays f, with k numbers, of all the processes. It is not called if    !!!
+!!! np = 1                                                                 !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE init_orientations(drexlpoinitmod,n3,n,acs0)
+   SUBROUTINE init_orientations(drexlpoinitmod,n3,n,acs0,me,np,addup)
 
    IMPLICIT NONE
 
-   INTEGER, INTENT(IN) :: drexlpoinitmod,n3,n
+   INTEGER, INTENT(IN) :: drexlpoinitmod,n3,n,me,np
    DOUBLE PRECISION, INTENT(OUT) :: acs0(n,3,3)
+   EXTERNAL :: addup
 
    IF(n == 1) THEN
 
@@ -33,14 +39,14 @@
 
    ELSE IF(drexlpoinitmod == 1) THEN
 
-      write(*,"(a)") ' Initial orientations: evenly spaced set'
-      write(*,*)
-      CALL orient_even(n,acs0)
+      IF(me == 0) write(*,"(a)") ' Initial orientations: evenly spaced set'
+      IF(me == 0) write(*,*)
+      CALL orient_even(n,acs0,me,np,addup)
 
    ELSE
 
-      write(*,"(a)") ' Initial orientations: original D-Rex start'
-      write(*,*)
+      IF(me == 0) write(*,"(a)") ' Initial orientations: original D-Rex start'
+      IF(me == 0) write(*,*)
       CALL orient_drex(n3,n,acs0)
 
    END IF
@@ -59,12 +65,13 @@
 !!! 3) fixed rotation of the whole set                                     !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE orient_even(n,acs0)
+   SUBROUTINE orient_even(n,acs0,me,np,addup)
 
    IMPLICIT NONE
 
-   INTEGER, INTENT(IN) :: n
+   INTEGER, INTENT(IN) :: n,me,np
    DOUBLE PRECISION, INTENT(OUT) :: acs0(n,3,3)
+   EXTERNAL :: addup
 
    INTEGER, PARAMETER :: niter = 150            ! iterations of the minimisation
    DOUBLE PRECISION, PARAMETER :: twopi = 6.283185307179586477d0
@@ -72,9 +79,9 @@
    DOUBLE PRECISION, PARAMETER :: g(4) = (/ 0.132994346876893738d0,-0.899853871868915300d0, &
                                             0.001822804034092098d0, 0.415418091044147453d0 /) ! rotation of the set
 
-   INTEGER :: i,j,it
-   DOUBLE PRECISION :: s,r1,r2,al,be,step,frms,fn,fq,qi(4),c(4),w(4),f1,f2,f3,f4
-   DOUBLE PRECISION, ALLOCATABLE :: q(:,:),f(:,:)
+   INTEGER :: i,k,it,nb,mb,ib,jb,i1
+   DOUBLE PRECISION :: s,r1,r2,al,be,step,frms,fn,qi(4),c(4)
+   DOUBLE PRECISION, ALLOCATABLE :: q(:,:),f(:,:),qb(:,:,:),fb(:,:,:,:)
 
    ALLOCATE(q(n,4),f(n,4))
 
@@ -95,41 +102,45 @@
    !Mean distance: volume of the space of the orientations of an orthorhombic crystal, divided by n, to the power 1/3
    step = 0.2d0*(twopi**2/(16d0*n))**(1d0/3d0)
 
+   !The crystals are divided in mb blocks of nb. Each MPI process computes a part of the couples of blocks ib <= jb.
+   !fb(:,:,j,i) = force of the crystals of block j on those of block i, 0 if another process computes it. In this way the
+   !forces are always added in the same order, and the result does not depend on the number of threads
+   nb = MAX(64,n/32)
+   mb = (n-1)/nb + 1
+   ALLOCATE(qb(nb,4,mb),fb(nb,4,mb,mb))
+   qb = 0d0 ; fb = 0d0
+
    DO it = 1, niter
 
-      !$omp parallel do schedule(static) default(shared) private(i,j,qi,c,w,f1,f2,f3,f4,fq)
-      DO i = 1, n
-
-         !Step 2a: force on crystal i, sum of the repulsions of all the others
-         qi = q(i,:)
-         f1 = 0d0 ; f2 = 0d0 ; f3 = 0d0 ; f4 = 0d0
-
-         !Crystal j and its equivalents, rotated by 180 degrees about the crystal axes 1, 2 and 3:
-         !c = cos(omega/2) = product of the two quaternions ; w = c/sin(omega/2)**8 = repulsion (derivative of the energy)
-         !$omp simd private(c,w) reduction(+:f1,f2,f3,f4)
-         DO j = 1, n
-            c(1) =  qi(1)*q(j,1) + qi(2)*q(j,2) + qi(3)*q(j,3) + qi(4)*q(j,4)
-            c(2) = -qi(1)*q(j,2) + qi(2)*q(j,1) - qi(3)*q(j,4) + qi(4)*q(j,3)
-            c(3) = -qi(1)*q(j,3) + qi(2)*q(j,4) + qi(3)*q(j,1) - qi(4)*q(j,2)
-            c(4) = -qi(1)*q(j,4) - qi(2)*q(j,3) + qi(3)*q(j,2) + qi(4)*q(j,1)
-            !No repulsion of a crystal on itself, but its 3 equivalents count
-            c(1) = MERGE(0d0,c(1),i == j)
-            w(1) = c(1)/MAX(1d0-c(1)**2,1d-8)**4
-            w(2) = c(2)/MAX(1d0-c(2)**2,1d-8)**4
-            w(3) = c(3)/MAX(1d0-c(3)**2,1d-8)**4
-            w(4) = c(4)/MAX(1d0-c(4)**2,1d-8)**4
-            f1 = f1 - w(1)*q(j,1) + w(2)*q(j,2) + w(3)*q(j,3) + w(4)*q(j,4)
-            f2 = f2 - w(1)*q(j,2) - w(2)*q(j,1) - w(3)*q(j,4) + w(4)*q(j,3)
-            f3 = f3 - w(1)*q(j,3) + w(2)*q(j,4) - w(3)*q(j,1) - w(4)*q(j,2)
-            f4 = f4 - w(1)*q(j,4) - w(2)*q(j,3) + w(3)*q(j,2) - w(4)*q(j,1)
-         END DO
-
-         !Step 2b: remove the component of the force along qi, that would only change the length of the quaternion
-         fq = f1*qi(1) + f2*qi(2) + f3*qi(3) + f4*qi(4)
-         f(i,:) = (/ f1,f2,f3,f4 /) - fq*qi
-
+      DO ib = 1, mb
+         i1 = (ib-1)*nb
+         DO i = 1, MIN(nb,n-i1) ; qb(i,:,ib) = q(i1+i,:) ; END DO
       END DO
+
+      !Step 2a: force on each crystal, sum of the repulsions of all the others
+      !$omp parallel do collapse(2) schedule(dynamic,1) default(shared) private(ib,jb)
+      DO jb = 1, mb ; DO ib = 1, mb
+         IF(ib > jb .OR. MOD(ib+(jb*(jb-1))/2,np) /= me) CYCLE
+         CALL repulsion(MIN(nb,n-(ib-1)*nb),MIN(nb,n-(jb-1)*nb),nb,ib == jb,qb(1,1,ib),qb(1,1,jb), &
+                        fb(1,1,jb,ib),fb(1,1,ib,jb))
+      END DO ; END DO
       !$omp end parallel do
+
+      !$omp parallel do schedule(static) default(shared) private(ib,jb,i,k,i1)
+      DO ib = 1, mb ; DO k = 1, 4
+         i1 = (ib-1)*nb
+         f(i1+1:MIN(n,i1+nb),k) = 0d0
+         DO jb = 1, mb
+            DO i = 1, MIN(nb,n-i1) ; f(i1+i,k) = f(i1+i,k) + fb(i,k,jb,ib) ; END DO
+         END DO
+      END DO ; END DO
+      !$omp end parallel do
+      IF(np > 1) CALL addup(4*n,f)
+
+      !Step 2b: remove the component of the force along q, that would only change the length of the quaternion
+      DO i = 1, n
+         f(i,:) = f(i,:) - SUM(f(i,:)*q(i,:))*q(i,:)
+      END DO
 
       !Step 2c: move the orientations. The displacement is step*force/(rms force), but not larger than step
       frms = SQRT(SUM(f**2)/n)
@@ -158,9 +169,78 @@
       acs0(i,3,:) = (/ 2d0*(c(2)*c(4)-c(1)*c(3)),2d0*(c(3)*c(4)+c(1)*c(2)),1d0-2d0*(c(2)**2+c(3)**2) /)
    END DO
 
-   DEALLOCATE(q,f)
+   DEALLOCATE(q,f,qb,fb)
 
    END SUBROUTINE orient_even
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Repulsion between the n1 crystals of block p and the n2 crystals of    !!!
+!!! block q: f = force on the first ones, g = force on the others. Each    !!!
+!!! couple of crystals is computed once, also if it is the same block      !!!
+!!!                                                                        !!!
+!!! Crystal j of block q and its equivalents, rotated by 180 degrees about !!!
+!!! the crystal axes 1, 2 and 3 (k = 1-4):                                 !!!
+!!!    ck = cos(omega/2) = product of the two quaternions                  !!!
+!!!    ck/sin(omega/2)**8 = repulsion (derivative of the energy)           !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE repulsion(n1,n2,nb,same,p,q,f,g)
+
+   IMPLICIT NONE
+
+   INTEGER, INTENT(IN) :: n1,n2,nb
+   LOGICAL, INTENT(IN) :: same
+   DOUBLE PRECISION, INTENT(IN) :: p(nb,4),q(nb,4)
+   DOUBLE PRECISION, INTENT(INOUT) :: f(nb,4),g(nb,4)
+   DOUBLE PRECISION :: a1,a2,a3,a4,b1,b2,b3,b4,c1,c2,c3,c4,d1,d2,d3,d4,r,x,y,f1,f2,f3,f4,h(nb,4)
+   INTEGER :: i,j,j1
+
+   h = 0d0
+
+   DO i = 1, n1
+
+      a1 = p(i,1) ; a2 = p(i,2) ; a3 = p(i,3) ; a4 = p(i,4)
+      f1 = 0d0 ; f2 = 0d0 ; f3 = 0d0 ; f4 = 0d0
+      j1 = 1 ; IF(same) j1 = i+1
+
+      !$omp simd private(b1,b2,b3,b4,c1,c2,c3,c4,d1,d2,d3,d4,r,x,y) reduction(+:f1,f2,f3,f4)
+      DO j = j1, n2
+         b1 = q(j,1) ; b2 = q(j,2) ; b3 = q(j,3) ; b4 = q(j,4)
+         c1 =  a1*b1 + a2*b2 + a3*b3 + a4*b4
+         c2 = -a1*b2 + a2*b1 - a3*b4 + a4*b3
+         c3 = -a1*b3 + a2*b4 + a3*b1 - a4*b2
+         c4 = -a1*b4 - a2*b3 + a3*b2 + a4*b1
+         !dk = 1/sin(omega/2)**2, with one division for the four crystals
+         d1 = 1d0-c1*c1 ; d2 = 1d0-c2*c2 ; d3 = 1d0-c3*c3 ; d4 = 1d0-c4*c4
+         x = d1*d2 ; y = d3*d4
+         r = 1d0/MAX(x*y,1d-30)
+         x = x*r ; y = y*r
+         r = d1*y ; d1 = d2*y ; d2 = r
+         r = d3*x ; d3 = d4*x ; d4 = r
+         !ck = repulsion
+         d1 = d1*d1 ; d2 = d2*d2 ; d3 = d3*d3 ; d4 = d4*d4
+         c1 = c1*d1*d1 ; c2 = c2*d2*d2 ; c3 = c3*d3*d3 ; c4 = c4*d4*d4
+         f1 = f1 - c1*b1 + c2*b2 + c3*b3 + c4*b4
+         f2 = f2 - c1*b2 - c2*b1 - c3*b4 + c4*b3
+         f3 = f3 - c1*b3 + c2*b4 - c3*b1 - c4*b2
+         f4 = f4 - c1*b4 - c2*b3 + c3*b2 - c4*b1
+         h(j,1) = h(j,1) - c1*a1 - c2*a2 - c3*a3 - c4*a4
+         h(j,2) = h(j,2) - c1*a2 + c2*a1 + c3*a4 - c4*a3
+         h(j,3) = h(j,3) - c1*a3 - c2*a4 + c3*a1 + c4*a2
+         h(j,4) = h(j,4) - c1*a4 + c2*a3 - c3*a2 + c4*a1
+      END DO
+
+      f(i,1) = f1 ; f(i,2) = f2 ; f(i,3) = f3 ; f(i,4) = f4
+
+   END DO
+
+   IF(same) THEN
+      f = f + h
+   ELSE
+      g = h
+   END IF
+
+   END SUBROUTINE repulsion
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! Original D-Rex start (Kaminski et al., 2004, GJI): one crystal at a    !!!

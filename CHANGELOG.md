@@ -85,15 +85,44 @@ Input files (2026-12-26): texmod = 0 (D-Rex) in all the files. `D_REX_M/drexm_in
 
 File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangian`, `3Dfse`, `azianis` and `psitomo` files has 5 digits in all programs (before, `D_REX_M` used 5 digits, `VIZTOMO`, `VIZVISC` and the cookbooks used 4). `cookbooks/rename_vtp_files.sh` renames existing `vtp` files
 
+- `D_REX_M` (2026-12-28): new organisation of the calculation. Same physics, input files and output files. Times and memory (sum of all the processes) of the version of 2026-12-27 and of this one, with 2 MPI processes of 2 threads:
+
+| model | time (s) | memory (MB) |
+|---|---|---|
+| 3D Cartesian slab, 20 files, 52800 aggregates of 512 crystals | 6.7 -> 1.2 | 743 -> 175 |
+| same, 1000 crystals, 4 outputs | 15.8 -> 3.0 | 1272 -> 737 |
+| same, 145^3 nodes, 8 files, 216 crystals | 6.3 -> 0.9 | 1332 -> 720 |
+| 2D polar subduction, 1082 aggregates of 512 crystals | 2.7 -> 0.5 | 221 -> 141 |
+| 3D global model on the Yin-Yang grid, 156194 aggregates of 512 crystals | 3.9 -> 0.6 | 806 -> 230 |
+| 2D convection with ODFTEX, 2400 aggregates of 1728 crystals | 1.3 -> 0.4 | 182 -> 123 |
+| same, 9600 aggregates | 2.8 -> 1.0 | 361 -> 130 |
+
+   - `D-REX_M.f90`: each aggregate is computed along its whole path (backward advection, deformation, elastic tensor) before the next one. Before, all of them were advanced together, one cycle at a time. In memory there are only the results of all the aggregates (about 300 bytes each), and not their trajectories and fabrics. The environment variable `DREX_TRAJ` has no effect any more
+   - `timeinterp.f90`: the velocity, Fd, T and P of all the files are in memory in single precision (16 bytes per node and file, 24 with T and P), in one copy for all the MPI processes of a computer (MPI-3 shared memory). Before, each process had its own copy. With more than one output, or if the files need too much memory, the run is divided in parts of one or more files, and the fabrics of all the aggregates are saved between a part and the next one (8 bytes per crystal of each phase; before 12). The log file gives the memory needed
+   - `DistGrid.F90`: the aggregates of each MPI process are scattered in the whole domain, and no longer in a block. All the processes have almost the same work: the slowest one takes 1.05 to 1.2 times the mean time, instead of 1.35 to 1.9 times with 8-16 processes and 3.3 to 3.7 times with 64. Of `nproc1`, `nproc2`, `nproc3` only the product is used, which must be the number of processes (comment updated in all the input files). The order of the aggregates in the output files is the same
+   - `fabric.f90`: D-Rex computes the rates of rotation and grain boundary migration once for each strain step, at its middle (midpoint method), and not twice. Orientations at the middle of the step from the rates of the previous step; exact solution for the crystals below the threshold of grain boundary sliding
+   - `strainLPO.f90`, `pathline.f90`: consecutive strain increments of an aggregate are added up to 2.5% (before 1%), but only if their velocity gradients are similar. Larger increments are divided in steps of 2.5%
+   - `odfdrx.f90`: ODFTEX with steps of 5% (before 2%) and a 4th order method, that takes into account the change of the strain rate during the step
+   - rms error of the elastic tensors (% of the anisotropic part, 216 crystals) compared with converged solutions (strain steps of 0.5%, timestep 4 times shorter, double precision), before -> now: 2D convection 0.28 -> 0.25, spherical slab 1.5 -> 0.2 (olivine) and 5.5 -> 0.5 (other phases), polar convection 2.1 -> 2.1 and 0.8 -> 0.8, CitcomS models 0.4-0.5 -> 0.7-0.9 (olivine: the median is the same or smaller, 0.14-0.15, but in 1 to 3 aggregates of 1332, where a few crystals prevail, the error is up to 16-24%, before 5-11%) and 0.26 -> 0.12. With ODFTEX 0.39 -> 0.36, 0.16 -> 0.14, 1.9 -> 1.9. The difference between the two versions is < 0.2% of the elastic tensors, 0.5% in one aggregate of a CitcomS model
+   - `tensor_calc.f90`: Voigt and Reuss averages of orthorhombic crystals from 45 sums over the crystals: same result, 30 times faster. `shared_funct/initorient.f90` (2 to 4 times faster) and `shared_funct/inverse.f90` (inverse of a 6x6 matrix): same results
+   - `eulerian.f90`, `pathline.f90` (new) replace `eulerian2D.f90` and `eulerian3D.f90`. The same routines are used for all the grids
+   - corrections:
+      - rocktype in the output file at the time of the output (before, at the start of the last cycle)
+      - 2D models: aggregates outside the grid use the velocity of the closest point of its boundary
+      - spherical grids: the velocity along the longitude is 0 at the poles, where the longitude is not defined
+      - the change of the velocity listed in the log file does not depend any more on the number of MPI processes
+   - the file `cycle.txt` is no longer written, because there is no common cycle of all the aggregates. The log file is shorter
+
+- `D_REX_S` (2026-12-28): uses the new routines of `D_REX_M`, 2 times faster with 1728 crystals. In `fossilfabric.h5` the finite strain tensor and the fabric are at the same strain (before, one step apart)
+
 - `D_REX_S`, `D_REX_M`:
-   - `fabric.f90` (new): rates of crystal rotation and grain boundary migration computed in the crystal frame, orientations as quaternions, vectorised; compact storage of the fabrics, allocated on demand
+   - `fabric.f90` (new): rates of crystal rotation and grain boundary migration computed in the crystal frame, orientations as quaternions, vectorised
    - `fabric_kind_sp.f90`, `fabric_kind_dp.f90` (new): working precision, selected in `bash_compile`
    - `strainLPO.f90`: uses `fabric.f90`; `deriv` removed; `eigen_fse` does not modify the FSE
    - `tensor_calc.f90`: 6x6 averaging for Voigt and Reuss at once
 
 - `D_REX_M`:
-   - trajectories stored as 2 byte displacements (`DREX_TRAJ=0`: as before)
-   - D-Rex (texmod = 0): the small strain increments of an aggregate are added until they reach 1%, the maximum strain step of D-Rex, and only then its fabric is updated (2026-12-26). Before, it was updated at every cycle, unless the environment variable `DREX_DSMERGE` was set: this variable has been removed. The rms difference in the anisotropic part of the elastic tensors is 0.1-0.3%. The fabric calculation is up to 4 times faster where the strain in each cycle is much less than 1%, and takes the same time where it is larger
+   - D-Rex (texmod = 0): the small strain increments of an aggregate are added, and its fabric is updated only when they reach the maximum strain step (2026-12-26; 1%, now 2.5%, see above). Before, it was updated at every cycle, unless the environment variable `DREX_DSMERGE` was set: this variable has been removed. The rms difference in the anisotropic part of the elastic tensors is 0.1-0.3%. The fabric calculation is up to 4 times faster where the strain in each cycle is much less than 1%, and takes the same time where it is larger
    - `julia/` (new, 2026-12-27): Julia wrapper that reads and modifies `drexm_input.dat`, runs `drex_m` and submits it to a PBS queue. See `D-REX_M/julia/README.md`
    - runs with a single MPI process
    - aggregates deleted at the start (yin-yang grids) are not processed
@@ -106,7 +135,7 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
       - tested and not used: mean of 2 Gauss points (LPO calculation about 30% slower) and 4th order Runge-Kutta (about 60% slower). The error of the 3D Cartesian slab model with 1 file every 0.1 Myr is 0.6% with the middle of the path, 0.4% with both of them
       - the same gradient is used in the backward run for the strain that is compared with `strainmax`
    - `D_REX_M` (2026-12-26): grids with variable spacing along each axis. If the first `vtp` file contains the coordinates of the nodes (`Nodes/gx`, `gy`, `gz`, or `Grid/X1`, `X2`, `X3`) and their spacing is not constant, they are used in place of the regular grid; no new input parameter. Only the relative spacing is used, so units and origin are free: the limits of the grid are those of the `.dat` file. Files without coordinates or with constant spacing give the same results as before
-   - `fegrid.f90` (2026-12-26): new Eulerian grid for global models made of columns of hexahedral finite elements, e.g., the caps of CitcomS. It is active when the `vtp` files contain `Grid/lon`, `Grid/colat`, `Grid/R` and `Grid/dims`; no new input parameter. Velocity, velocity gradient, P, T and Fd of the aggregates are computed from the 8 nodes of their element with linear shape functions, without interpolation to the Yin-Yang grid. Memory: 24 bytes per node for each MPI process. The advection timestep is half of the shortest side of an element divided by the velocity for all the nodes except the fastest ones (less than 1 in 5000), where up to 2 elements can be crossed
+   - `fegrid.f90` (2026-12-26): new Eulerian grid for global models made of columns of hexahedral finite elements, e.g., the caps of CitcomS. It is active when the `vtp` files contain `Grid/lon`, `Grid/colat`, `Grid/R` and `Grid/dims`; no new input parameter. Velocity, velocity gradient, P, T and Fd of the aggregates are computed from the 8 nodes of their element with linear shape functions, without interpolation to the Yin-Yang grid. The advection timestep is half of the shortest side of an element divided by the velocity for all the nodes except the fastest ones (less than 1 in 5000), where up to 2 elements can be crossed
    - `make_HDF5_vtp_files/CitcomS_to_DREX_M.m`, `make_HDF5_vtp_files/CitcomS_to_DREX_M.py` (new, 2026-12-26): MATLAB and Python scripts that convert the output of CitcomS (`GDA.h5`, `GDA.NNNNN.h5`) in `vtp` files. They have the same parameters and give the same files
       - the variable `gridmod` selects the grid of the `vtp` files: 1 (default) original grid of CitcomS, without interpolation; 2 Yin-Yang grid with the radial nodes of CitcomS; 3 Yin-Yang grid with constant spacing. `D_REX_M` recognises the grid from the file
       - Fd is computed at each node of the upper mantle from the flow laws of dry olivine (diffusion and dislocation creep, Hirth and Kohlstedt, 2003, with the activation energies and volumes in Becker, 2006), with the strain rate, T and P of the model and the grain size `grainsize` (default 5 mm). Below 410 km Fd = 1
@@ -115,7 +144,7 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
    - `timeinterp.f90` (new, 2026-12-27): time-dependent models (`Tinit` < `Tend`), interpolation in time of velocity, temperature, pressure and Fd between the `vtp` files. Before, the fields of a file were constant during its interval
       - it is selected with the new input variable `fieldtype`, in the line after `timemax`: 1 instantaneous fields, cubic polynomial through 4 files (two before and two after the current time); 2 averaged fields, parabola from 3 files whose mean over the interval is the field of the file. It has no effect on steady-state models (`Tinit` = `Tend`), whose results have not changed
       - the interval of a file is the difference between its time and that of the previous file. For the first file it is the first value of `Time`, and with `fieldtype` = 1 its field is constant during this interval
-      - each file has at least 4 advection cycles, and the timestep is short enough for all the files used in the interval. Each file is read once in the backward run and once in the forward run; the 4 or 3 files needed are kept in memory in single precision
+      - each file has at least 4 advection cycles, and the timestep is short enough for all the files used in the interval. See above for the files kept in memory
       - 2D convection model of 60 Myr, compared with a run with a file every 0.1 Myr: with a file every 1 Myr the rms error of the upper mantle fabric is 0.4% of its anisotropy, instead of 0.7% (averaged fields) and 13% (instantaneous fields). With a file every 2 Myr it is 1.1%, instead of 2.4% and 21%. With the velocity gradient at the middle of the path (see above) it is 0.2% and 1.0%
       - the elastic tensors are computed with temperature and pressure at the time of the output. In the 3D slab cookbook, using their mean over the last cycle would change Vp and Vs by 0.01-0.02% (rms), 0.3% at most
       - the log file lists the change of the velocity between consecutive files, 100*sqrt(sum(|V2-V1|^2)/sum(|V2|^2)) over the nodes in the region of the aggregates, with a warning if it is more than 20%. As a guide, a file each time the velocity has changed by about 10% gives an error of the fabric of 1-2%. In the two models tested it is 2-8% with a change of 16-17%, and 4-21% with a change of 27%

@@ -69,11 +69,13 @@
 !!! ORDER OF THE CALLS                                                     !!!
 !!! 1) fe_init (once): read the nodes, find the neighbours of each element !!!
 !!!    and make a table with the element at each longitude and colatitude  !!!
-!!! 2) fe_load (each vtp file): read the fields and compute the timestep   !!!
-!!! 3) for each aggregate, fe_velocity, fe_gradient and fe_scalar. They    !!!
-!!!    call fe_find, that finds the element: it reads a first guess in the !!!
-!!!    table, and then fe_walk goes from an element to the next one until  !!!
-!!!    it finds the one that contains the aggregate                        !!!
+!!! 2) fe_axes, fe_dtnode (each vtp file): directions of the velocity      !!!
+!!!    components and timestep. The fields are in timeinterp.f90           !!!
+!!! 3) for each aggregate, fe_find and fe_shape (called by eulerian.f90).  !!!
+!!!    fe_find reads a first guess of the element in the table, or starts  !!!
+!!!    from the last element of the same aggregate. Then fe_walk goes from !!!
+!!!    an element to the next one until it finds the one that contains the !!!
+!!!    aggregate                                                           !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    MODULE fegrid
@@ -97,12 +99,6 @@
 
    INTEGER, DIMENSION(:,:), ALLOCATABLE :: feq,feb
    ! the 4 columns of nodes of each element, and the elements beyond its sides (first coordinate < 0, > 1, second < 0, > 1)
-
-   REAL(4), DIMENSION(:,:,:), ALLOCATABLE :: fev
-   ! velocity (m/s) in cartesian components, fev(3,fenr,fenh)
-
-   REAL(4), DIMENSION(:,:), ALLOCATABLE :: fetk,fepa,fefd
-   ! temperature, pressure, fraction of dislocation creep
 
    INTEGER, PARAMETER :: ntab1 = 1440, ntab2 = 720
    INTEGER, DIMENSION(:,:), ALLOCATABLE :: fetab
@@ -245,7 +241,8 @@
       write(*,'(a,i0,a,i0,a,i0,a)') ' Finite element grid: ',nc,' caps of ',n1,' x ',n2,' columns of nodes'
       write(*,'(a,i0,a,1f8.2,a,1f8.2,a)') ' ',fenr,' radii with spacing between ',MINVAL(fer(2:fenr)-fer(1:fenr-1))/1d3,' and ', &
       &                                   MAXVAL(fer(2:fenr)-fer(1:fenr-1))/1d3,' km'
-      write(*,'(a,1f7.3,a,1f7.3,a)') ' shortest sides of the elements between ',MINVAL(fehmin)*180d0/pi,' and ',MAXVAL(fehmin)*180d0/pi,' degrees'
+      write(*,'(a,1f7.3,a,1f7.3,a)') ' shortest sides of the elements between ',MINVAL(fehmin)*180d0/pi,' and ', &
+      &                              MAXVAL(fehmin)*180d0/pi,' degrees'
       IF(COUNT(feb == 0) > 0) write(*,'(a,i0)') ' Sides at the boundary of the grid: ',COUNT(feb == 0)
       write(*,*)
    endif
@@ -331,138 +328,47 @@
 !!! subroutine FE_FIND, element and local coordinates of an aggregate      !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE fe_find(X1s,X2s,X3s,yy,q,k,s,z)
+   SUBROUTINE fe_find(x,yy,q,k,s,sc)
 
    IMPLICIT NONE
 
-   DOUBLE PRECISION, INTENT(IN) :: X1s,X2s,X3s
+   DOUBLE PRECISION, INTENT(IN) :: x(3)
    ! longitude, radius and colatitude in the grid yy (1 = Yin, 2 = Yang)
    INTEGER, INTENT(IN) :: yy
-   INTEGER, INTENT(OUT) :: q,k
-   ! column of elements, layer
-   DOUBLE PRECISION, INTENT(OUT) :: s(2),z
-   ! local coordinates (0-1) along the two sides of the element and along the radius
+   INTEGER, INTENT(INOUT) :: q,k
+   ! column of elements, layer. In input, those where the search starts (q = 0: use the table)
+   DOUBLE PRECISION, INTENT(OUT) :: s(3),sc(4)
+   ! local coordinates (0-1) along the first side of the element, the radius and the second side ; sine and cosine of the
+   ! longitude and of the colatitude
 
    DOUBLE PRECISION, PARAMETER :: pi = 3.141592653589793238462643383279d0
-   DOUBLE PRECISION :: p(3)
-   INTEGER :: i,j,k2
+   DOUBLE PRECISION :: p(3),s2(2)
+   INTEGER :: i,j
+   LOGICAL :: near
 
    !Step 1: direction of the aggregate. The cartesian axes of the Yang grid are different from those of the Yin grid
-   p = (/ SIN(X3s)*COS(X1s),SIN(X3s)*SIN(X1s),COS(X3s) /)
+   sc = (/ SIN(x(1)),COS(x(1)),SIN(x(3)),COS(x(3)) /)
+   p = (/ sc(3)*sc(2),sc(3)*sc(1),sc(4) /)
    IF(yy == 2) p = (/ -p(1),p(3),p(2) /)
 
-   !Step 2: column of elements. First guess from the table, then the exact one
-   i = MIN(ntab1,INT((ATAN2(p(2),p(1))+pi)/(2d0*pi)*ntab1)+1)
-   j = MIN(ntab2,INT(ACOS(MAX(-1d0,MIN(1d0,p(3))))/pi*ntab2)+1)
-   q = fetab(i,j)
-   CALL fe_walk(p,q,s)
+   !Step 2: column of elements. First guess from the table if the input one is unknown, or farther than 45 degrees (from there
+   !the search could stop at the opposite side of the Earth). Then the exact one
+   near = q > 0
+   IF(near) near = SUM(p*fen(:,feq(1,q))) > 0.7d0
+   IF(.NOT. near) THEN
+      i = MIN(ntab1,INT((ATAN2(p(2),p(1))+pi)/(2d0*pi)*ntab1)+1)
+      j = MIN(ntab2,INT(ACOS(MAX(-1d0,MIN(1d0,p(3))))/pi*ntab2)+1)
+      q = fetab(i,j)
+   END IF
+   CALL fe_walk(p,q,s2)
 
-   !Step 3: layer that contains the radius (bisection), and position inside it
-   k = 1 ; k2 = fenr
-   DO WHILE (k2-k > 1)
-      i = (k+k2)/2
-      IF(fer(i) <= X2s) THEN ; k = i ; ELSE ; k2 = i ; END IF
-   END DO
-   z = MIN(1d0,MAX(0d0,(X2s-fer(k))/(fer(k+1)-fer(k))))
+   !Step 3: layer that contains the radius, and position inside it
+   k = MAX(1,MIN(fenr-1,k))
+   DO WHILE (k > 1 .AND. fer(k) > x(2)) ; k = k-1 ; END DO
+   DO WHILE (k < fenr-1 .AND. fer(k+1) <= x(2)) ; k = k+1 ; END DO
+   s = (/ s2(1),MIN(1d0,MAX(0d0,(x(2)-fer(k))/(fer(k+1)-fer(k)))),s2(2) /)
 
    END SUBROUTINE fe_find
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! subroutine FE_SCALAR, interpolation of a scalar field                  !!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE fe_scalar(f,X1s,X2s,X3s,yy,res)
-
-   IMPLICIT NONE
-
-   REAL(4), INTENT(IN) :: f(fenr,fenh)
-   DOUBLE PRECISION, INTENT(IN) :: X1s,X2s,X3s
-   INTEGER, INTENT(IN) :: yy
-   DOUBLE PRECISION, INTENT(OUT) :: res
-
-   DOUBLE PRECISION :: s(2),z,w(4)
-   INTEGER :: q,k,i,n
-
-   !Element that contains the aggregate, and weights of its 4 columns of nodes
-   CALL fe_find(X1s,X2s,X3s,yy,q,k,s,z)
-   w = (/ (1d0-s(1))*(1d0-s(2)),s(1)*(1d0-s(2)),s(1)*s(2),(1d0-s(1))*s(2) /)
-
-   res = 0d0
-   DO i = 1, 4
-      n = feq(i,q)
-      res = res + w(i)*((1d0-z)*f(k,n) + z*f(k+1,n))
-   END DO
-
-   END SUBROUTINE fe_scalar
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! subroutine FE_VELOCITY, velocity of an aggregate: longitude and        !!!
-!!! colatitude in rad/s, radius in m/s, in the grid yy                     !!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE fe_velocity(X1s,X2s,X3s,yy,U1s,U2s,U3s)
-
-   IMPLICIT NONE
-
-   DOUBLE PRECISION, INTENT(IN) :: X1s,X2s,X3s
-   INTEGER, INTENT(IN) :: yy
-   DOUBLE PRECISION, INTENT(OUT) :: U1s,U2s,U3s
-
-   DOUBLE PRECISION :: s(2),z,w(4),v(3),sinl,cosl,sinc,cosc
-   INTEGER :: q,k,i,n
-
-   !Step 1: element that contains the aggregate, and weights of its 4 columns of nodes
-   CALL fe_find(X1s,X2s,X3s,yy,q,k,s,z)
-   w = (/ (1d0-s(1))*(1d0-s(2)),s(1)*(1d0-s(2)),s(1)*s(2),(1d0-s(1))*s(2) /)
-
-   !Step 2: velocity interpolated from the 8 nodes, in cartesian components
-   v = 0d0
-   DO i = 1, 4
-      n = feq(i,q)
-      v = v + w(i)*((1d0-z)*fev(:,k,n) + z*fev(:,k+1,n))
-   END DO
-
-   !Step 3: cartesian axes of the Yang grid: x_e = -x_n, y_e = z_n, z_e = y_n
-   IF(yy == 2) v = (/ -v(1),v(3),v(2) /)
-
-   sinl = SIN(X1s) ; cosl = COS(X1s)
-   sinc = SIN(X3s) ; cosc = COS(X3s)
-
-   !Step 4: components along longitude, radius and colatitude. The first and the last one are divided by the distance from
-   !the axis and by the radius, to have rad/s
-   U1s = (-v(1)*sinl + v(2)*cosl)/(X2s*sinc)
-   U2s = (v(1)*cosl + v(2)*sinl)*sinc + v(3)*cosc
-   U3s = ((v(1)*cosl + v(2)*sinl)*cosc - v(3)*sinc)/X2s
-
-   END SUBROUTINE fe_velocity
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! subroutine FE_GRADIENT, velocity gradient of an aggregate and          !!!
-!!! divergence at the center of its element                                !!!
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-   SUBROUTINE fe_gradient(X1s,X2s,X3s,yy,g,divc)
-
-   IMPLICIT NONE
-
-   DOUBLE PRECISION, INTENT(IN) :: X1s,X2s,X3s
-   INTEGER, INTENT(IN) :: yy
-   DOUBLE PRECISION, INTENT(OUT) :: g(3,3),divc
-
-   DOUBLE PRECISION :: s(2),z,sc(2),gc(3,3)
-   INTEGER :: q,k
-
-   !Step 1: velocity gradient at the position of the aggregate
-   CALL fe_find(X1s,X2s,X3s,yy,q,k,s,z)
-   CALL fe_shape(q,k,s,z,g)
-
-   !Step 2: divergence of the whole element. gradientcalc uses it to correct the trace of g, because the interpolated
-   !velocity does not conserve the volume in each point
-   sc = 0.5d0
-   CALL fe_shape(q,k,sc,0.5d0,gc)
-   divc = gc(1,1) + gc(2,2) + gc(3,3)
-
-   END SUBROUTINE fe_gradient
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! subroutine FE_SHAPE, velocity gradient from the derivatives of the     !!!
@@ -472,12 +378,13 @@
 !!! rule gives then the derivatives of the velocity along x, y, z          !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE fe_shape(q,k,s,z,g)
+   SUBROUTINE fe_shape(q,k,s,z,u,g)
 
    IMPLICIT NONE
 
    INTEGER, INTENT(IN) :: q,k
-   DOUBLE PRECISION, INTENT(IN) :: s(2),z
+   DOUBLE PRECISION, INTENT(IN) :: s(2),z,u(4,2,4)
+   ! u(1:3,1:2,i): velocity (cartesian components) at the radii k and k+1 of the ith column of nodes of the element
    DOUBLE PRECISION, INTENT(OUT) :: g(3,3)
 
    DOUBLE PRECISION :: w(4),w1(4),w2(4),dv(3,3),dx(3,3),c1(3),c2(3),c3(3),v1(3),v2(3),vz(3),r,det
@@ -492,7 +399,7 @@
    dv = 0d0 ; dx = 0d0
    DO i = 1, 4
       n = feq(i,q)
-      v1 = fev(:,k,n) ; v2 = fev(:,k+1,n)
+      v1 = u(1:3,1,i) ; v2 = u(1:3,2,i)
       vz = (1d0-z)*v1 + z*v2
       dv(:,1) = dv(:,1) + w1(i)*vz
       dv(:,2) = dv(:,2) + w2(i)*vz
@@ -522,122 +429,39 @@
    END SUBROUTINE fe_shape
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! subroutine FE_LOAD, read the fields and compute the advection timestep !!!
-!!! loadmode = 0: velocity ; 1: temperature and pressure ; 2: all          !!!
+!!! function FE_AXES, directions of the velocity components along          !!!
+!!! longitude, radius and colatitude (columns) at the column of nodes n    !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE fe_load(file_id,loadmode,ptmod,fractdislmod,dt)
-
-   USE hdf5
+   FUNCTION fe_axes(n) RESULT(ax)
 
    IMPLICIT NONE
 
-   INTEGER(HID_T), INTENT(IN) :: file_id
-   INTEGER, INTENT(IN) :: loadmode,ptmod,fractdislmod
-   DOUBLE PRECISION, INTENT(INOUT) :: dt
+   INTEGER, INTENT(IN) :: n
+   DOUBLE PRECISION :: ax(3,3)
 
-   INTEGER :: c,i,k,n,error
-   INTEGER, DIMENSION(0:300) :: ndt
-   INTEGER, DIMENSION(1:1) :: dims1D
-   DOUBLE PRECISION :: ax(3)
-   DOUBLE PRECISION, DIMENSION(:,:), ALLOCATABLE :: f
-   LOGICAL :: found
+   ax(:,1) = (/ -SIN(felon(n)),COS(felon(n)),0d0 /)
+   ax(:,2) = fen(:,n)
+   ax(:,3) = (/ COS(fecol(n))*COS(felon(n)),COS(fecol(n))*SIN(felon(n)),-SIN(fecol(n)) /)
 
-   dims1D = fenr*fenh
-   ALLOCATE(f(fenr,fenh))
-
-   IF(loadmode .NE. 1) THEN
-
-      IF(.NOT. ALLOCATED(fev)) ALLOCATE(fev(3,fenr,fenh))
-      fev = 0e0
-
-      !Step 1: velocity in cartesian components, as sum of its components along longitude, radius and colatitude (c = 1,2,3)
-      !multiplied by their directions (ax)
-      DO c = 1, 3
-         IF(c == 1) CALL loadsave_double(0,1,file_id,dims1D,H5T_NATIVE_DOUBLE,f,'Nodes/V1',0)
-         IF(c == 2) CALL loadsave_double(0,1,file_id,dims1D,H5T_NATIVE_DOUBLE,f,'Nodes/V2',0)
-         IF(c == 3) CALL loadsave_double(0,1,file_id,dims1D,H5T_NATIVE_DOUBLE,f,'Nodes/V3',0)
-         !$omp parallel do schedule(static) private(k,ax)
-         DO n = 1, fenh
-            IF(c == 1) ax = (/ -SIN(felon(n)),COS(felon(n)),0d0 /)
-            IF(c == 2) ax = fen(:,n)
-            IF(c == 3) ax = (/ COS(fecol(n))*COS(felon(n)),COS(fecol(n))*SIN(felon(n)),-SIN(fecol(n)) /)
-            DO k = 1, fenr
-               fev(:,k,n) = REAL(fev(:,k,n) + f(k,n)*ax,4)
-            END DO
-         END DO
-         !$omp end parallel do
-      END DO
-
-      !Step 2: timestep, at most half of the shortest side of the elements next to each node
-      dt = 1d30
-      !$omp parallel do schedule(static) private(k) reduction(min:dt)
-      DO n = 1, fenh
-         DO k = 1, fenr
-            dt = MIN(dt,fe_dtnode(k,n))
-         END DO
-      END DO
-      !$omp end parallel do
-
-      !Step 3: very high velocities at a few nodes (less than 1 in 5000) do not limit the timestep: up to 2 elements are
-      !crossed there. Count how many nodes need each timestep between dt and 4*dt, then take the largest timestep that
-      !satisfies all the nodes except those few
-      ndt = 0 !Number of nodes that require a timestep of (1+i/100)*dt
-      !$omp parallel do schedule(static) private(i,k) reduction(+:ndt)
-      DO n = 1, fenh
-         DO k = 1, fenr
-            i = INT(MIN(300d0,(fe_dtnode(k,n)/dt-1d0)*100d0))
-            ndt(i) = ndt(i) + 1
-         END DO
-      END DO
-      !$omp end parallel do
-      k = 0
-      DO i = 0, 299
-         k = k + ndt(i)
-         IF(k > fenr*fenh/5000) EXIT
-      END DO
-      dt = dt*(1d0 + i/100d0)
-
-   END IF
-
-   !Step 4: temperature and pressure (Nodes/P or Nodes/Pr)
-   IF(ptmod > 0 .AND. loadmode > 0) THEN
-      IF(.NOT. ALLOCATED(fetk)) ALLOCATE(fetk(fenr,fenh),fepa(fenr,fenh))
-      CALL loadsave_double(0,1,file_id,dims1D,H5T_NATIVE_DOUBLE,f,'Nodes/Tk',0)
-      fetk = REAL(MAX(0d0,f),4)
-      CALL H5Lexists_f(file_id, 'Nodes/P', found, error)
-      IF(found) CALL loadsave_double(0,1,file_id,dims1D,H5T_NATIVE_DOUBLE,f,'Nodes/P',0)
-      IF(.NOT. found) CALL loadsave_double(0,1,file_id,dims1D,H5T_NATIVE_DOUBLE,f,'Nodes/Pr',0)
-      fepa = REAL(MAX(0d0,f),4)
-   END IF
-
-   !Step 5: fraction of deformation accommodated by dislocation creep
-   IF(fractdislmod > 0 .AND. loadmode > 1) THEN
-      IF(.NOT. ALLOCATED(fefd)) ALLOCATE(fefd(fenr,fenh))
-      CALL loadsave_double(0,1,file_id,dims1D,H5T_NATIVE_DOUBLE,f,'Nodes/Fd',0)
-      fefd = REAL(f,4)
-      IF(MINVAL(f) < 0d0 .OR. MAXVAL(f) > 1d0) print *,'Fraction of disl. creep < 0 or > 1: min, max = ',MINVAL(f),MAXVAL(f)
-   END IF
-
-   DEALLOCATE(f)
-
-   END SUBROUTINE fe_load
+   END FUNCTION fe_axes
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! function FE_DTNODE, time to cross half of the shortest side of the     !!!
-!!! elements next to a node                                                !!!
+!!! elements next to a node with velocity v                                !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   DOUBLE PRECISION FUNCTION fe_dtnode(k,n)
+   DOUBLE PRECISION FUNCTION fe_dtnode(k,n,v)
 
    IMPLICIT NONE
 
    INTEGER, INTENT(IN) :: k,n
+   REAL(4), INTENT(IN) :: v(3)
    DOUBLE PRECISION :: vr,vh,h
 
    !Radial (vr) and horizontal (vh) velocity, and thinnest layer next to the node (h)
-   vr = SUM(fev(:,k,n)*fen(:,n))
-   vh = SQRT(MAX(0d0,SUM(DBLE(fev(:,k,n))**2)-vr**2))
+   vr = SUM(v*fen(:,n))
+   vh = SQRT(MAX(0d0,SUM(DBLE(v)**2)-vr**2))
    h = MIN(fer(MIN(k,fenr-1)+1)-fer(MIN(k,fenr-1)),fer(MAX(k-1,1)+1)-fer(MAX(k-1,1)))
 
    fe_dtnode = 1d30
