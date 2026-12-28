@@ -43,6 +43,11 @@
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! Comparison with global tomography models (icosahedral grid)            !!!
 !!!                                                                        !!!
+!!! tomomod = 1: filter the fields of the Eulerian grid selected with      !!!
+!!! dvpvsmod (dVp and dVs), radialmod and azimod, with the same units      !!!
+!!! tomomod = 2: filter dVs (velocity selected with tomodvsmodel), radial  !!!
+!!! and azimuthal anisotropy, and compare them with a tomography model     !!!
+!!!                                                                        !!!
 !!! At each depth, S-wave anomaly, radial and azimuthal anisotropy are     !!!
 !!! filtered by keeping the spherical harmonic degrees up to tomolmax.     !!!
 !!! Scalars: ordinary harmonics. Azimuthal anisotropy (2 psi terms):       !!!
@@ -554,15 +559,17 @@
 !!! and save the results                                                   !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   SUBROUTINE tomography(dt_str5,output_dir)
+   SUBROUTINE tomography(dt_str5,output_dir,dVp,dVs,E_chi)
 
    USE comvar, ONLY : tomomod,tomolmax,tomondep,tomodep,tomodvsmodel,velname,tomofile,Savn,Rhon,X2,nx21,nstepx2,n2last,i2last, &
-                      deg2rad,timesum
+                      deg2rad,timesum,vpvsmod,dvpvsmod,radialmod,azimod,fsen,ln_fse_min
    USE voigt21
    USE icogrid
    USE hdf5
 
    CHARACTER(LEN=*), INTENT(IN) :: dt_str5,output_dir
+   !Fields of the Eulerian grid, allocated only if they are selected with dvpvsmod and radialmod
+   DOUBLE PRECISION, ALLOCATABLE, INTENT(IN) :: dVp(:),dVs(:),E_chi(:)
    INTEGER :: i,j,k,l,n,nd,m,k1,k2,gi,ns,ng,nz,error,nod(4),dum(2),iv
    DOUBLE PRECISION :: rsurf,pi4,a,b,wz,Lp,Np,mean,meant,ang,wmin,z,dz1,dz2,w4(4),xn(3,4),ei(3),ni(3),ej(3),nj(3)
    DOUBLE PRECISION, ALLOCATABLE :: w(:),dep(:),lay(:,:),S(:,:),xyz(:,:),vec(:,:),dav(:)
@@ -570,6 +577,7 @@
    COMPLEX(8), ALLOCATABLE :: G(:,:),Gt(:)
    INTEGER, ALLOCATABLE :: con(:,:)
    LOGICAL :: have(4),ok
+   LOGICAL :: leul,sel(3) !! leul = filter the fields of the Eulerian grid; sel = fields of this model: 1 = dVs, 2 = radial, 3 = azimuthal anisotropy
    CHARACTER(9) :: str(11)
    CHARACTER(500) :: fname
    CHARACTER(12), PARAMETER :: who(2) = (/'            ',' tomography '/)
@@ -582,6 +590,15 @@
    !Step 1: load the tomography model. nz = number of models: 1 = only this one, 2 = also the tomography
    n = nsico
    pi4 = 4d0*acos(-1d0)
+   leul = tomomod == 1
+   sel = .TRUE.
+   IF(leul) THEN
+      sel = (/ALLOCATED(dVs),ALLOCATED(E_chi),azimod > 0/)
+      IF(.NOT. ANY(sel)) THEN
+         WRITE(*,'(a)') ' WARNING : nothing to filter. Set vpvsmod and dvpvsmod, radialmod or azimod > 0'
+         RETURN
+      END IF
+   END IF
    have = .FALSE.
    nz = 1
    IF(tomomod == 2) THEN
@@ -625,8 +642,10 @@
 
    !Scalars: 2 for each depth and model. 2 psi terms: 1 for each depth and model
    !Order in S and G: depths of this model, then depths of the tomography model. S(2k-1) = dVs, S(2k) = radial anisotropy
+   !After them, dVp of this model (only if leul)
    !w = area of the nodes, with sum = 1: SUM(w*field) is the average on the sphere
    ns = 2*nd*nz ; ng = nd*nz
+   IF(leul .AND. sel(1)) ns = ns + nd
    ALLOCATE(w(n),lay(nx21,nd),S(ns,n),G(ng,n),Gt(4),xim(nd,2),dav(nx21))
    CALL nodearea(w)
    w = w/SUM(w)
@@ -651,6 +670,27 @@
    END DO
 
    !Step 4: model: S-wave velocity (m/s), N/L, G/L. Longitude -> 1, latitude -> 2, radius -> 3
+   IF(leul) THEN
+   !Fields of the Eulerian grid: dVp and dVs (%), radial anisotropy as in radialmod.
+   !Azimuthal anisotropy only in the nodes that are sufficiently deformed, as in the azianis files
+   !$omp parallel do schedule(static) private(i,j,k,gi,Lp,wz)
+   DO i=1,n
+      DO j=1,nx21
+         IF(ALL(lay(j,:) == 0d0)) CYCLE
+         gi = i + (j-1)*n
+         Lp = 0.5d0*(Savn(v44,gi)+Savn(v55,gi))
+         DO k=1,nd
+            wz = lay(j,k)
+            IF(sel(1)) S(2*k-1,i)  = S(2*k-1,i)  + wz*dVs(gi)
+            IF(sel(1)) S(2*nd+k,i) = S(2*nd+k,i) + wz*dVp(gi)
+            IF(sel(2)) S(2*k,i)    = S(2*k,i)    + wz*E_chi(gi)
+            IF(sel(3) .AND. fsen(gi) >= ln_fse_min) &
+               G(k,i) = G(k,i) + wz*100d0/Lp*CMPLX(0.5d0*(Savn(v55,gi)-Savn(v44,gi)),Savn(v45,gi),8)
+         END DO
+      END DO
+   END DO
+   !$omp end parallel do
+   ELSE
    !dav = average S-wave velocity at each depth
    dav = 0d0
    DO j=1,nx21
@@ -680,6 +720,7 @@
       END DO
    END DO
    !$omp end parallel do
+   END IF
 
    !Step 5: tomography model on the nodes of the icosahedral grid: linear interpolation
    IF(nz == 2) THEN
@@ -753,14 +794,45 @@
    DO m=1,nz
       DO k=1,nd
          i = 2*((m-1)*nd+k)
-         S(i-1,:) = S(i-1,:) - SUM(w*S(i-1,:))
+         !dvpvsmod = 2: anomalies with respect to a vertical profile, so their average is not 0
+         IF(.NOT. (leul .AND. dvpvsmod == 2)) S(i-1,:) = S(i-1,:) - SUM(w*S(i-1,:))
          xim(k,m) = SUM(w*S(i,:))
       END DO
    END DO
 
+   IF(leul .AND. sel(1) .AND. dvpvsmod /= 2) THEN
+      DO k=1,nd
+         S(2*nd+k,:) = S(2*nd+k,:) - SUM(w*S(2*nd+k,:))
+      END DO
+   END IF
+
    !Step 7: statistics, in the text file (j = 1) and on the screen (j = 2)
    fname = TRIM(output_dir)//'tomo'//dt_str5//'.txt'
    OPEN(21,file=fname,status='replace')
+   IF(leul) THEN
+      WRITE(21,'(a)') '# Fields of the Eulerian grid selected with dvpvsmod, radialmod and azimod, in the same units'
+      IF(sel(1)) WRITE(21,'(2a)') '# dVs: ',TRIM(velname(MERGE(dvpvsmod,vpvsmod,dvpvsmod > 2)))
+      IF(sel(2)) WRITE(21,'(2a)') '# xi: ',TRIM(MERGE('Vsh^2/Vsv^2        ','100*(Vsh/Vsv - 1)  ',radialmod == 1))
+      IF(sel(3)) WRITE(21,'(a)')  '# azi: azimuthal anisotropy of Vsv, peak to peak (%)'
+      WRITE(21,'(a)') '# rms at each depth (xi: without the average) and average of xi'
+      DO j=1,2
+         i = 21 ; IF(j == 2) i = 6
+         WRITE(i,'(a,i0,a,i0,a)') '# Spherical harmonic degrees up to ',l,' (half wavelength ',NINT(pi4/4d0*6371d0/l),' km)'
+         WRITE(i,'(a)') '#   depth  rms_dVp  rms_dVs   rms_xi  rms_azi   xi_ave'
+      END DO
+      DO k=1,nd
+         str = '       - '
+         IF(sel(1)) WRITE(str(1),'(f9.2)') rms(S(2*nd+k,:))
+         IF(sel(1)) WRITE(str(2),'(f9.2)') rms(S(2*k-1,:))
+         IF(sel(2)) WRITE(str(3),'(f9.3)') rms(S(2*k,:)-xim(k,1))
+         IF(sel(3)) WRITE(str(4),'(f9.2)') SQRT(SUM(w*ABS(G(k,:))**2))
+         IF(sel(2)) WRITE(str(5),'(f9.3)') xim(k,1)
+         DO j=1,2
+            i = 21 ; IF(j == 2) i = 6
+            WRITE(i,'(f9.1,5a)') dep(k),str(1:5)
+         END DO
+      END DO
+   ELSE
    DO j=1,2
       i = 21 ; IF(j == 2) i = 6
       IF(j == 1) THEN
@@ -810,6 +882,7 @@
       END DO
    END DO
    DEALLOCATE(res)
+   END IF
    CLOSE(21)
    WRITE(*,*)
 
@@ -845,20 +918,26 @@
       vec(1,(k-1)*n+1:k*n) = dep(k)
    END DO
    CALL savefield('Depth',1)
+   IF(leul .AND. sel(1)) THEN
+      DO k=1,nd
+         vec(1,(k-1)*n+1:k*n) = S(2*nd+k,:)
+      END DO
+      CALL savefield('dVp',1)
+   END IF
    DO m=1,nz
-      IF(m == 1 .OR. have(1)) THEN
+      IF(MERGE(sel(1),have(1),m == 1)) THEN
          DO k=1,nd
             vec(1,(k-1)*n+1:k*n) = S(2*((m-1)*nd+k)-1,:)
          END DO
          CALL savefield('dVs'//TRIM(who(m)),1)
       END IF
-      IF(m == 1 .OR. have(2)) THEN
+      IF(MERGE(sel(2),have(2),m == 1)) THEN
          DO k=1,nd
             vec(1,(k-1)*n+1:k*n) = S(2*((m-1)*nd+k),:)
          END DO
          CALL savefield('Radial Anisotropy'//TRIM(who(m)),1)
       END IF
-      IF(m == 1 .OR. have(3)) THEN
+      IF(MERGE(sel(3),have(3),m == 1)) THEN
          DO k=1,nd
             DO i=1,n
                CALL localframe(xico(:,i),ei,ni)

@@ -197,7 +197,7 @@
       if(tomomod > 0) then
          write(*,"(a,i1)"),' tomomod :         ',tomomod
          write(*,"(a,i0)"),' tomolmax :        ',tomolmax
-         write(*,"(a,i0,3a)"),' tomodvsmodel :    ',tomodvsmodel,' (',trim(velname(tomodvsmodel)),')'
+         if(tomomod == 2) write(*,"(a,i0,3a)"),' tomodvsmodel :    ',tomodvsmodel,' (',trim(velname(tomodvsmodel)),')'
          write(*,"(a,100f7.1)"),' tomodep (km) : ',tomodep(1:tomondep)
          if(tomomod == 2) write(*,"(a,a)"),' tomofile :        ',trim(tomofile)
          if(tomomod == 2) write(*,"(8a)"),' tomovs, tomoxi, tomoazi, tomophi : ',trim(tomovs),', ',trim(tomoxi),', ',trim(tomoazi),', ',trim(tomophi)

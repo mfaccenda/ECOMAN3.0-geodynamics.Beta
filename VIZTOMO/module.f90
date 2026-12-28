@@ -66,9 +66,9 @@
    DOUBLE PRECISION :: nstepx1, nstepx2, nstepx3
 !!! Comparison with tomography models
 
-   INTEGER :: tomomod !! 0 = no, 1 = filter the model, 2 = filter and compare with tomofile
-   INTEGER :: tomolmax,tomondep,tomodvsmodel !! maximum harmonic degree, number of depths, velocity used for dVs of this model: 3 = Vsv, 4 = Vsh, 5 = Voigt average, as dvpvsmod
-   CHARACTER(16), PARAMETER :: velname(3:5) = (/'Vsv             ','Vsh             ','Voigt average Vs'/) !! names of tomodvsmodel
+   INTEGER :: tomomod !! 0 = no, 1 = filter the fields selected with dvpvsmod, radialmod and azimod, 2 = filter and compare with tomofile
+   INTEGER :: tomolmax,tomondep,tomodvsmodel !! maximum harmonic degree, number of depths, velocity used for dVs of this model when tomomod = 2: 3 = Vsv, 4 = Vsh, 5 = Voigt average, as dvpvsmod
+   CHARACTER(16), PARAMETER :: velname(5) = (/'isotropic Vs    ','Vs along cosx1-3','Vsv             ','Vsh             ','Voigt average Vs'/) !! names of vpvsmod, dvpvsmod and tomodvsmodel
    DOUBLE PRECISION :: tomodep(100) !! depths (km)
    CHARACTER(500) :: tomofile
    CHARACTER(200) :: tomovs,tomoxi,tomoazi,tomophi !! names of the variables in tomofile

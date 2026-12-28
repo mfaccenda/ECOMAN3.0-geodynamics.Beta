@@ -54,7 +54,7 @@
   0.0d0  # icofact
 
       1  # vpvsmod:      Vp, Vs (1) isotropic, (2) along the cosx1,cosx2,cosx3 direction, (3) Vsv, (4) Vsh, (5) isotropic Vs (Voigt average of Vsv and Vsh). Vp is isotropic for 3, 4, 5
-      0  # dvpvsmod:     dVp,dVs with respect to (1) horizontally averaged Vp,Vs or (2) vertical reference profile; dVs of (3) Vsv, (4) Vsh, (5) isotropic Vs (Voigt average of Vsv and Vsh) with respect to its horizontal average, for any vpvsmod > 0
+      0  # dvpvsmod:     dVp,dVs with respect to (1) horizontally averaged Vp,Vs or (2) vertical reference profile; dVs of (3) Vsv, (4) Vsh, (5) isotropic Vs (Voigt average of Vsv and Vsh) with respect to its horizontal average, for any vpvsmod > 0. If tomomod = 1, dVp and dVs are also filtered
       0  # zoeppritzmod: Vp, Vs (1) isotropic or (2) along the cosx1,cosx2,cosx3 direction 
 
     90d0 # cosx1: angle (in degrees) from axis 1 of incoming seismic wave when directionmod active
@@ -64,9 +64,9 @@
        1 # nx1ref: axis 1 node where to take the reference Vp, Vs profile to compute dVp and dVs when dvpvsmod == 2 
        1 # nx3ref: axis 3 node where to take the reference Vp, Vs profile to compute dVp and dVs when dvpvsmod == 2 
 
-      1  # radialmod = Vsh^2/Vsv^2
+      1  # radialmod: radial anisotropy (1) Vsh^2/Vsv^2 or (2) 100*(Vsh/Vsv - 1). If tomomod = 1, it is also filtered
 
-      0  # azimod : azimuthal anisotropy (peak-to-peak variation of Vsv, in %)
+      0  # azimod : azimuthal anisotropy (peak-to-peak variation of Vsv, in %). If tomomod = 1, it is also filtered
     0d0  # aziscalex1               
     0d0  # aziscalex2                  
     0d0  # az1scalex3                 
@@ -82,10 +82,10 @@
 # (variable names on the page of the model), or text file with columns depth (km), longitude, latitude, and others
 # (use the column numbers, e.g. tomoazi = 7 and tomophi = 4 for SL2016svA_n-k.mod)
 
-      0  # tomomod: 0 = no; 1 = filter this model; 2 = filter and compare with tomofile
+      0  # tomomod: 0 = no; 1 = filter the fields selected above with dvpvsmod (dVp and dVs), radialmod and azimod; 2 = filter dVs of tomodvsmodel, radial and azimuthal anisotropy, and compare them with tomofile
      20  # tomolmax: maximum spherical harmonic degree (half wavelength = 20000 km / degree)
  80 110 150 200 260 330  # tomodep: depths (km), increasing. This model is averaged along the radius, with weights decreasing linearly to 0 at the next depths
-      3  # tomodvsmodel: velocity of this geodynamic model used for dVs in the tomo files: (3) Vsv, (4) Vsh, (5) isotropic Vs (Voigt average of Vsv and Vsh), as in dvpvsmod. If tomomod = 2, choose the same velocity as tomovs
+      3  # tomodvsmodel: only for tomomod = 2, velocity of this geodynamic model used for dVs in the tomo files: (3) Vsv, (4) Vsh, (5) isotropic Vs (Voigt average of Vsv and Vsh), as in dvpvsmod. Choose the same velocity as tomovs
 
 /path/to/CAM2016Vsv-400.r0.0-n4c.nc  # tomofile
   Vsv    # tomovs: name in tomofile of the S-wave velocity or of its anomaly in % (none = not available)
