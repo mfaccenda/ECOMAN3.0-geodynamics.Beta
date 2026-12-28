@@ -85,7 +85,7 @@ Input files (2026-12-26): texmod = 0 (D-Rex) in all the files. `D_REX_M/drexm_in
 
 File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangian`, `3Dfse`, `azianis` and `psitomo` files has 5 digits in all programs (before, `D_REX_M` used 5 digits, `VIZTOMO`, `VIZVISC` and the cookbooks used 4). `cookbooks/rename_vtp_files.sh` renames existing `vtp` files
 
-- `D_REX_M` (2026-12-28): new organisation of the calculation. Same physics, input files and output files. The report `D-REX_M_optimization_report.pdf` describes the changes, their effect on time and memory, and how to run the code. Times and memory (sum of all the processes) of the version of 2026-12-27 and of this one, with 2 MPI processes of 2 threads:
+- `D_REX_M` (2026-12-28): new organisation of the calculation. Same physics, input files and output files. The report `D-REX_M/D-REX_M_optimization_report.pdf` describes the changes, their effect on time and memory, and how to run the code. Times and memory (sum of all the processes) of the version of 2026-12-27 and of this one, with 2 MPI processes of 2 threads:
 
 | model | time (s) | memory (MB) |
 |---|---|---|
