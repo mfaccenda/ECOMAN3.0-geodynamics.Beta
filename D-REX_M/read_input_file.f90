@@ -67,6 +67,8 @@
    call MPI_COMM_SIZE(MPI_COMM_WORLD,sizeMPI,errMPI)
    !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
+   call check_nproc(sizeMPI)
+
    DO i = 1, iargc()
       CALL getarg(i, arg)
       if(i==1) inputfilename = arg
@@ -603,6 +605,45 @@
    CLOSE(15)
 
    END SUBROUTINE read_input_file
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! If mpirun and the program use different MPI libraries, the processes   !!!
+!!! do not see each other: each one makes the whole run alone and writes   !!!
+!!! the same output files. mpirun gives the number of processes also in an !!!
+!!! environment variable: stop if it is > 1 and MPI sees only 1 process    !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE check_nproc(sizeMPI)
+
+   IMPLICIT NONE
+
+   include 'mpif.h'
+
+   INTEGER, INTENT(IN) :: sizeMPI
+   INTEGER :: i,n,ios,errMPI
+   CHARACTER(20) :: str
+   !Open MPI; Intel MPI and MPICH; srun of Slurm
+   CHARACTER(20), PARAMETER :: names(3) = [CHARACTER(20) :: 'OMPI_COMM_WORLD_SIZE','PMI_SIZE','SLURM_STEP_NUM_TASKS']
+
+   IF(sizeMPI > 1) RETURN
+
+   DO i = 1, 3
+      CALL GET_ENVIRONMENT_VARIABLE(trim(names(i)),str,STATUS=ios)
+      IF(ios /= 0) CYCLE
+      READ(str,*,IOSTAT=ios) n
+      IF(ios /= 0) CYCLE
+      IF(n > 1) THEN
+         write(*,*)
+         write(*,"(a,i0,a)") ' ERROR: mpirun has started ',n,' processes, but each one sees only itself.'
+         write(*,"(a)") ' The MPI library of mpirun is not the one used to compile D-REX_M.'
+         write(*,"(a)") ' Use the mpirun of the same library, or compile D-REX_M again with the mpif90 of this mpirun.'
+         flush(6)
+         call MPI_ABORT(MPI_COMM_WORLD,1,errMPI)
+      END IF
+      RETURN
+   END DO
+
+   END SUBROUTINE check_nproc
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !!! Input files made before 2026-12-28 start with the number of MPI        !!!
