@@ -46,6 +46,7 @@
 
    USE comvar
    USE timeinterp
+   USE peakmem
    USE omp_lib
    !M3E!!!!!!!!!!!!!!
    use class_DistGrid
@@ -72,6 +73,7 @@
 
    call MPI_Barrier(MPI_COMM_WORLD,errMPI)
    wtime0 = MPI_Wtime() 
+   CALL start_memory
 
    !$omp parallel    
    nt = OMP_GET_NUM_THREADS()
@@ -256,6 +258,11 @@
       write(*,*)
       write(*,'(a,1f10.2,a)') ' ELAPSED TIME FOR THE ENTIRE RUN = ',wtime,' sec'
       write(*,*)
+   endif
+
+   CALL print_peak_memory
+
+   if ( rankMPI .eq. 1 ) then
       write(*,"(a)") '********************************************************'
       write(*,"(a)") '********************************************************'
       write(*,*)

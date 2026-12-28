@@ -20,6 +20,7 @@ h5pfc $FFLAGS -o drex_m     \
     DistComm.f90         \
     DistGrid.F90         \
     module.f90           \
+    peakmem.f90          \
     fegrid.f90           \
     timeinterp.f90       \
     odfdrx.f90           \
