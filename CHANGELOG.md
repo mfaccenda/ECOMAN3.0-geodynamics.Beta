@@ -124,6 +124,7 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
    - `loadsave.f90` (2026-12-26): values of Fd < 0 or > 1 in the `vtp` files give one warning with the number of nodes, not a line for each node. Differences < 1e-6 are ignored: they are rounding errors of the interpolation, and gave log files of up to 190 MB
 
 - `D_REX_M` (2026-12-28): the end of the log file gives the peak memory of the run, for each computer (node) and, with more than one, also the total (`peakmem.f90`, new). The libraries, shared by the MPI processes, are counted once. It is read from the files of Linux in `/proc`: in macOS it is not known. It differs by less than 5% from the memory measured from outside in 5 models with 1 to 4 processes
+   - after the peak, the log gives the suggested memory for the job, 1.2 times the peak
 
 - `VIZTOMO` (2026-12-26): results equal to those of the previous version except for rounding errors and for the corrections listed below, and independent of the number of threads. The files of the global cookbook are computed 57 times faster, those of the other cookbooks 15 to 57 times (4 threads, GNU compiler); memory 10 to 40% less. Most of the gain is in the maximum Vp and dVs: without them the files are computed 1.3 to 4 times faster
    - `voigt21.f90` (new): elastic tensors stored as 21 moduli, with the operations on them

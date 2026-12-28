@@ -59,6 +59,8 @@
 !!!    memory, where the output needs the largest arrays                   !!!
 !!! 4) print_peak_memory (once): at the end of the run. If the peak of a   !!!
 !!!    process has increased after call 2, it was during the output        !!!
+!!!                                                                        !!!
+!!! SUGGESTED MEMORY FOR THE JOB: 1.2 times the peak, for each computer.   !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    MODULE peakmem
@@ -67,6 +69,9 @@
 
    DOUBLE PRECISION :: shmem = 0d0
    ! shared memory of this computer in use (bytes)
+
+   DOUBLE PRECISION, PARAMETER :: margin = 1.2d0
+   ! suggested memory / peak memory
 
    DOUBLE PRECISION, PRIVATE :: mpeak = 0d0,mlib = 0d0
    ! peak memory of this computer, memory of the libraries (bytes)
@@ -181,7 +186,7 @@
    include 'mpif.h'
 
    DOUBLE PRECISION :: x(2),mmax,top,now,shr
-   INTEGER :: rank,rnode,errMPI
+   INTEGER :: rank,rnode,n,errMPI
 
    CALL process_memory(top,now,shr)
    IF(shmem == 0d0) mlib = shr
@@ -199,6 +204,9 @@
    IF(rnode == 0) x = (/ mpeak,1d0 /)
    CALL MPI_ALLREDUCE(MPI_IN_PLACE,x,2,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,errMPI)
 
+   !Suggested memory: enough for the computer that needs the largest one
+   n = CEILING(margin*mmax/1d9)
+
    IF(rank /= 0) RETURN
    IF(mmax <= 0d0) THEN
       write(*,'(a)') ' PEAK MEMORY OF THE RUN: not known on this system'
@@ -208,6 +216,11 @@
       write(*,'(a,f10.3,a,f10.3,a,i0,a)') ' PEAK MEMORY OF THE RUN = ',mmax/1d9,' GB for each computer (the largest value), ', &
                                           x(1)/1d9,' GB in total on ',NINT(x(2)),' computers'
    END IF
+   write(*,*)
+   IF(mmax <= 0d0) RETURN
+
+   write(*,'(a,i0,a)') ' SUGGESTED MEMORY FOR THE JOB: ',n,' GB for each computer'
+   write(*,'(a,i0,a,i0,a)') '    Slurm: --mem=',n,'G     PBS: -l mem=',n*NINT(x(2)),'gb (total of all the computers)'
    write(*,*)
 
    END SUBROUTINE print_peak_memory
