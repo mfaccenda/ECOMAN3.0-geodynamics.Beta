@@ -179,6 +179,7 @@
 
    use comvar
    use omp_lib
+   use peakmem
    use hdf5    
 
    !M3E!!!!!!!!!!!!!!
@@ -614,6 +615,7 @@
       allocate(scrR2(21,mrkdist))
 
       call DistMrkValR(1,21,Xsave(1:21,1:marknum00),scrR2)
+      call peak_memory(.true.) !Here the output needs the largest memory
       m1 = 0
       do m = 1,mrkdist
          if(rkscr1(m) < 100) then

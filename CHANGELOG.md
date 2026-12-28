@@ -113,6 +113,8 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
       - the change of the velocity listed in the log file does not depend any more on the number of MPI processes
    - the file `cycle.txt` is no longer written, because there is no common cycle of all the aggregates. The log file is shorter
 
+- `D_REX_M` (2026-12-28): the end of the log file gives the peak memory of the run, for each computer (node) and, with more than one, also the total (`peakmem.f90`, new). Memory shared by the MPI processes is counted once. It is read from the files of Linux in `/proc`: in macOS it is not known. It differs by less than 5% from the memory measured from outside in 5 models with 1 to 4 processes
+
 - Scripts for clusters (2026-12-28):
    - `D-REX_M/pbs_drex_m`, `D-REX_M/RUN` and the Julia wrapper start D-REX_M with `mpirun --bind-to none` (Open MPI) and `I_MPI_PIN_DOMAIN=omp` (Intel MPI). Without them the threads of a process can run on the same core. All the examples use 2 MPI processes, as the resources of the PBS script
    - `D-REX_M/pbs_drex_m` and `D-REX_M/slurm_drex_m` write the messages of D-REX_M also in `drexm.log`, to follow the run with `tail -f drexm.log`

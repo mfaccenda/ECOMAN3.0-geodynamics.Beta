@@ -103,6 +103,7 @@
 
    USE comvar
    USE fegrid
+   USE peakmem
 
    IMPLICIT NONE
 
@@ -259,6 +260,8 @@
 
    INTEGER :: i,j,k,n,nf,errMPI,nv,nt2
    DOUBLE PRECISION :: ma(2),free,mlim
+
+   CALL start_memory
 
 !!! Step 1: MPI processes of this computer, and memory of their aggregates
    CALL MPI_COMM_SPLIT_TYPE(MPI_COMM_WORLD,MPI_COMM_TYPE_SHARED,0,MPI_INFO_NULL,commnode,errMPI)
@@ -490,6 +493,7 @@
    !The first process of this computer allocates all the memory, the others ask for its address
    nbytes = 0
    IF(rnode == 0) nbytes = 4_8*nc*nr*nh*nmem
+   shmem = shmem + 4d0*nc*nr*nh*nmem
    CALL MPI_WIN_ALLOCATE_SHARED(nbytes,4,MPI_INFO_NULL,commnode,addr,mem%win,errMPI)
    CALL MPI_WIN_SHARED_QUERY(mem%win,0,nbytes,k,addr,errMPI)
    CALL MPI_WIN_LOCK_ALL(MPI_MODE_NOCHECK,mem%win,errMPI)
@@ -502,6 +506,7 @@
 
    CALL mem_free(vel)
    CALL mem_free(tpr)
+   shmem = 0d0
 
    CONTAINS
 

@@ -140,7 +140,10 @@
       endif
 
 !!! The memory of the files is not needed anymore, and the output needs some memory
-      IF(ip == npart) CALL free_memory
+      IF(ip == npart) THEN
+         CALL peak_memory(.FALSE.)
+         CALL free_memory
+      END IF
 
 !!! Output: save the aggregates in hdf5 format
       IF(fout(n)) THEN
@@ -171,6 +174,11 @@
       write(*,*)
       write(*,'(a,1f10.2,a)') ' ELAPSED TIME FOR THE ENTIRE RUN = ',wtime,' sec'
       write(*,*)
+   endif
+
+   CALL print_peak_memory
+
+   if ( rankMPI .eq. 1 ) then
       write(*,"(a)") '********************************************************'
       write(*,"(a)") '********************************************************'
       write(*,*)
