@@ -115,6 +115,7 @@ File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangi
 
 - Scripts for clusters (2026-12-28):
    - `D-REX_M/pbs_drex_m`, `D-REX_M/RUN` and the Julia wrapper start D-REX_M with `mpirun --bind-to none` (Open MPI) and `I_MPI_PIN_DOMAIN=omp` (Intel MPI). Without them the threads of a process can run on the same core. All the examples use 2 MPI processes, as the resources of the PBS script
+   - `D-REX_M/pbs_drex_m` and `D-REX_M/slurm_drex_m` write the messages of D-REX_M also in `drexm.log`, to follow the run with `tail -f drexm.log`
    - new Slurm scripts, one for each PBS script: `slurm_drex_m`, `slurm_julia`, `slurm_viztomo`, `slurm_vizvisc` and `slurm_dem` (`EXEV/DEMelastic` and `EXEV/DEMviscous`)
    - `cookbooks/2Dpolar_convection/drexm_input.dat`: `input_dir` is now the folder that contains the `vtp` file
 
