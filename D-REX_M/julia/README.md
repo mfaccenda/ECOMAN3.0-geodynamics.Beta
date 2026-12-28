@@ -46,10 +46,10 @@ changes(p, q)
 ## 3. Run on the computer in use
 
 ```julia
-run_drexm(q; threads = 14)
+run_drexm(q; nproc = 2, threads = 14)
 ```
 
-The number of MPI processes is `nproc1` x `nproc2` x `nproc3` of the input, and `threads` is the number of OpenMP threads of each process. The function waits for the end of the run, and gives an error with the last messages of D-REX_M if the run has stopped before the end.
+`nproc` is the number of MPI processes, and `threads` is the number of OpenMP threads of each process. The function waits for the end of the run, and gives an error with the last messages of D-REX_M if the run has stopped before the end.
 
 `<output_dir>` contains the usual `Cijkl*.h5` files and the folder `run`, with the input file used (`drexm_input.dat`) and the messages of D-REX_M (`drexm.log`). If the folder already contains a run, the wrapper stops. To repeat the run in the same folder use `overwrite = true`.
 
@@ -60,7 +60,7 @@ The number of MPI processes is `nproc1` x `nproc2` x `nproc3` of the input, and 
 On the login node, from Julia:
 
 ```julia
-submit_drexm(q; threads = 28, nodes = 1, walltime = "02:00:00", queue = "sm",
+submit_drexm(q; nproc = 2, threads = 28, nodes = 1, walltime = "02:00:00", queue = "sm",
              setup = "module load intel hdf5")
 ```
 
@@ -94,7 +94,7 @@ The models run one after the other. Julia must be available on the compute nodes
 ```julia
 for M in (10, 50, 125)
     q = change(p, "Mob(1)" => M, "output_dir" => "Mob_$M")
-    submit_drexm(q; threads = 28)
+    submit_drexm(q; nproc = 2, threads = 28)
 end
 ```
 

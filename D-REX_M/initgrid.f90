@@ -138,8 +138,7 @@
    call MPI_Barrier(MPI_COMM_WORLD,errMPI)
    DistTime = MPI_Wtime()
 
-   call DistGrid(nproc1,nproc2,nproc3,                                                    &
-   &             dimensions,cartspher,                                                    &
+   call DistGrid(dimensions,cartspher,                                                    &
    &             x1min,x1max,nx1,x1periodic,                                              &
    &             x2min,x2max,nx2,x2periodic,                                              &
    &             x3min,x3max,nx3,x3periodic,                                              &

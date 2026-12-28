@@ -184,7 +184,7 @@ contains
    !> @brief Distributes the aggregates among the MPI ranks
    !
    !> @details
-   !! nproc1,nproc2,nproc3: only their product is used, it must be the number of MPI ranks
+   !! The number of MPI ranks is that of the mpirun command
    !
    !> @author Giovanni Isotton
    !
@@ -193,8 +193,7 @@ contains
    !> @date June 2021
    !--------------------------------------------------------------------------------------
 
-   subroutine DistGrid(nproc1,nproc2,nproc3,                                              &
-   &                   dimensions,cartspher,                                              &
+   subroutine DistGrid(dimensions,cartspher,                                              &
    &                   x1min,x1max,nx1,x1periodic,                                        &
    &                   x2min,x2max,nx2,x2periodic,                                        &
    &                   x3min,x3max,nx3,x3periodic,                                        &
@@ -205,7 +204,6 @@ contains
    implicit none
 
    ! Input variables
-   integer, intent(in) :: nproc1,nproc2,nproc3 
    integer, intent(in) :: dimensions,cartspher
 
    real(kind=double), intent(in) :: x1min,x1max
@@ -228,12 +226,6 @@ contains
    rankMPI = rankMPI + 1
    infoMPI%sizeMPI = sizeMPI 
    infoMPI%rankMPI = rankMPI 
-
-   ! Check number of MPI ranks
-   if ( sizeMPI .ne. nproc1 * nproc2 * nproc3 ) then
-      write(*,'(a,i5)') "*** ERROR in DistGrid : sizeMPI /= nproc1 * nproc2 * nproc3",rankMPI
-      stop
-   endif
 
    ! Check dimension
    if ( dimensions .eq. 2 .and. nx3 .gt. 1 ) then

@@ -44,9 +44,6 @@
 
    MODULE comvar
 
-   ! number of MPI processes = nproc1*nproc2*nproc3 (only the product is used, see DistGrid.F90)
-   integer :: nproc1,nproc2,nproc3
-
    !! interval of calculation of the LPO in time      
    INTEGER :: Tinit, Tstep, Tend, OutputStep, nt
    INTEGER :: fieldtype ! 1 = instantaneous fields; 2 = averaged fields. See timeinterp.f90

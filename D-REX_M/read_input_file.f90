@@ -57,13 +57,14 @@
    CHARACTER(200) :: arg,inputfilename,str
 
    !M3E!!!!!!!!!!!!!!!!!!!!!
-   integer :: errMPI,rankMPI
+   integer :: errMPI,rankMPI,sizeMPI
    !M3E!!!!!!!!!!!!!!!!!!!!!
 
    !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
    ! Get MPI info
    call MPI_COMM_RANK(MPI_COMM_WORLD,rankMPI,errMPI)
    rankMPI = rankMPI + 1
+   call MPI_COMM_SIZE(MPI_COMM_WORLD,sizeMPI,errMPI)
    !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    DO i = 1, iargc()
@@ -82,16 +83,12 @@
       write(*,*)
    endif
    !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-   call read_par_int(15,nproc1)
-   call read_par_int(15,nproc2)
-   call read_par_int(15,nproc3)
+   call skip_nproc(15)
    !M3E!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
    call read_par_char(15,input_dir)
    call read_par_char(15,output_dir)
    if (rankMPI .eq. 1 ) then
-      write(*,"(a,i10)") ' nproc1 :          ',nproc1
-      write(*,"(a,i10)") ' nproc2 :          ',nproc2
-      write(*,"(a,i10)") ' nproc3 :          ',nproc3
+      write(*,"(a,i0)") ' Number of MPI processes: ',sizeMPI
       write(*,*)
       write(*,"(a,a)") ' Input  directory: ',trim(input_dir)
       write(*,*)
@@ -606,3 +603,31 @@
    CLOSE(15)
 
    END SUBROUTINE read_input_file
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!! Input files made before 2026-12-28 start with the number of MPI        !!!
+!!! processes along each axis (nproc1, nproc2, nproc3), which is no longer !!!
+!!! used: skip these lines. They contain only an integer before the        !!!
+!!! comment, while the first value of the new files is a folder            !!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+   SUBROUTINE skip_nproc(unitt)
+
+   IMPLICIT NONE
+
+   INTEGER, INTENT(IN) :: unitt
+   INTEGER :: i,ier
+   CHARACTER(500) :: str
+
+   DO
+      READ(unitt,"(a)",IOSTAT=ier) str
+      IF(ier /= 0) RETURN
+      i = INDEX(str,'#')
+      IF(i == 1 .OR. LEN_TRIM(str) == 0) CYCLE
+      IF(i > 1) str(i:) = ' '
+      IF(VERIFY(str,' 0123456789'//ACHAR(9)) /= 0) EXIT
+   END DO
+   !This line is the first folder: go back, so that it can be read
+   BACKSPACE(unitt)
+
+   END SUBROUTINE skip_nproc
