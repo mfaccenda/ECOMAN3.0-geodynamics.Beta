@@ -79,6 +79,8 @@
 
    if ( rankMPI .eq. 1 ) then
       write(*,*)
+      write(*,'(a)') ' D-REX_M, version of the branch optimized-max: as many velocity files as possible in memory'
+      write(*,*)
       write(*,'(a,i0)') '           NUMBER OF THREADS = ',nt
       write(*,*)
    endif

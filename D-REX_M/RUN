@@ -2,12 +2,18 @@
 # set number of threads     
 export OMP_NUM_THREADS=14
 
-# Open MPI: --bind-to none, Intel MPI: I_MPI_PIN_DOMAIN. Otherwise the threads of a process can run on the same core
+# Placement of the MPI processes (Open MPI):
+#    --map-by socket --bind-to socket : one process (or more) for each socket. The threads stay close to their memory. Fastest
+#    --bind-to none                   : if the threads of one process are more than the cores of a socket
+#    With no option, 1 or 2 processes are bound to a single core each, and all their threads run on it
+#    if-supported: no error on the systems that cannot bind the processes (macOS)
+# Intel MPI ignores these options (with a warning): it uses the variable I_MPI_PIN_DOMAIN
+BIND="--map-by socket --bind-to socket:if-supported"
 export I_MPI_PIN_DOMAIN=omp
 
- mpirun --bind-to none -np 2 ./drex_m ../cookbooks/2Dcartesian_convection/drexm_input.dat
- mpirun --bind-to none -np 2 ./drex_m ../cookbooks/2Dpolar_convection/drexm_input.dat
- mpirun --bind-to none -np 2 ./drex_m ../cookbooks/2Dpolar_subduction/drexm_input.dat
- mpirun --bind-to none -np 2 ./drex_m ../cookbooks/3Dcartesian_sinkingslab/drexm_input.dat
- mpirun --bind-to none -np 2 ./drex_m ../cookbooks/3Dspherical_sinkingslab/drexm_input.dat
- mpirun --bind-to none -np 2 ./drex_m ../cookbooks/3Dspherical_global/drexm_input.dat
+ mpirun $BIND -np 2 ./drex_m ../cookbooks/2Dcartesian_convection/drexm_input.dat
+ mpirun $BIND -np 2 ./drex_m ../cookbooks/2Dpolar_convection/drexm_input.dat
+ mpirun $BIND -np 2 ./drex_m ../cookbooks/2Dpolar_subduction/drexm_input.dat
+ mpirun $BIND -np 2 ./drex_m ../cookbooks/3Dcartesian_sinkingslab/drexm_input.dat
+ mpirun $BIND -np 2 ./drex_m ../cookbooks/3Dspherical_sinkingslab/drexm_input.dat
+ mpirun $BIND -np 2 ./drex_m ../cookbooks/3Dspherical_global/drexm_input.dat

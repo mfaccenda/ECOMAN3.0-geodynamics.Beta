@@ -49,7 +49,7 @@ changes(p, q)
 run_drexm(q; nproc = 2, threads = 14)
 ```
 
-`nproc` is the number of MPI processes, and `threads` is the number of OpenMP threads of each process. The function waits for the end of the run, and gives an error with the last messages of D-REX_M if the run has stopped before the end. The processes are started with `mpirun --bind-to none`, so that the threads of each process can use all its cores. To change the launcher, or its options, use the argument `mpirun`.
+`nproc` is the number of MPI processes, and `threads` is the number of OpenMP threads of each process. The function waits for the end of the run, and gives an error with the last messages of D-REX_M if the run has stopped before the end. The processes are started with `mpirun --map-by socket --bind-to socket:if-supported` (Open MPI): each process uses the cores of one socket, close to its memory. If `threads` is larger than the cores of a socket, use the argument ``mpirun = `mpirun --bind-to none` ``. Intel MPI ignores these options and uses the variable `I_MPI_PIN_DOMAIN`.
 
 `<output_dir>` contains the usual `Cijkl*.h5` files and the folder `run`, with the input file used (`drexm_input.dat`) and the messages of D-REX_M (`drexm.log`). If the folder already contains a run, the wrapper stops. To repeat the run in the same folder use `overwrite = true`.
 

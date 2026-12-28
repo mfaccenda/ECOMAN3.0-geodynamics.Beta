@@ -85,6 +85,11 @@ Input files (2026-12-26): texmod = 0 (D-Rex) in all the files. `D_REX_M/drexm_in
 
 File names: the number in the names of the `vtp`, `Cijkl`, `eulerian`, `lagrangian`, `3Dfse`, `azianis` and `psitomo` files has 5 digits in all programs (before, `D_REX_M` used 5 digits, `VIZTOMO`, `VIZVISC` and the cookbooks used 4). `cookbooks/rename_vtp_files.sh` renames existing `vtp` files
 
+- D-REX_M, placement of the processes and log (2026-12-29):
+   - `pbs_drex_m`, `slurm_drex_m`, `RUN` and the Julia wrapper start D-REX_M with `mpirun --map-by socket --bind-to socket` (Open MPI) instead of `--bind-to none`: each process uses the cores of one socket, close to its memory. With `--bind-to none` the system can move the threads to other sockets. On a machine with several sockets of 28 cores (4 processes with 28 threads) the time was 90 s, instead of 92 to 120 s. In the scripts the options are in the variable `BIND`. If the threads of one process are more than the cores of a socket, use `--bind-to none`
+   - `D-REX_M.f90`: the first line of the log gives the branch of the program
+   - `read_input_file.f90`: `fieldtype` is written in the log also in steady state, where it is not used. `fractvoigt` is written in %: before, the log gave 0.50 % for 50 %. The value used in the calculation was right, so the results do not change
+
 - `D_REX_M` (2026-12-28): new organisation of the calculation. Same physics, input files and output files. The report `D-REX_M/D-REX_M_optimization_report.pdf` describes the changes, their effect on time and memory, and how to run the code. Times and memory (sum of all the processes) of the version of 2026-12-27 and of this one, with 2 MPI processes of 2 threads:
 
 | model | time (s) | memory (MB) |
