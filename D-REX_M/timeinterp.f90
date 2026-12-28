@@ -259,7 +259,7 @@
    include 'mpif.h'
 
    INTEGER :: i,j,k,n,nf,errMPI,nv,nt2
-   DOUBLE PRECISION :: ma(2),free,mlim
+   DOUBLE PRECISION :: ma(2),free,mlim,mmin,avail,limit,need(2),top,now,shr
 
    CALL start_memory
 
@@ -275,11 +275,25 @@
 !!! nf = nfiles and there is only one output, the run is not divided. All the MPI processes must use the same value
    mlim = needed(1)
    DO i = 2, nfiles ; mlim = MIN(mlim,needed(i)) ; END DO
-   mlim = MAX(maxmem*mlim,minmem,memfrac*ram_free())
+   mmin = MAX(maxmem*mlim,minmem)
+   avail = ram_free(limit)
+   mlim = MAX(mmin,memfrac*avail)
    DO nf = nfiles, 2, -1
       IF(needed(nf) <= mlim) EXIT
    END DO
    CALL MPI_ALLREDUCE(MPI_IN_PLACE,nf,1,MPI_INTEGER,MPI_MIN,MPI_COMM_WORLD,errMPI)
+
+   !For the suggested memory at the end of the run (see peakmem.f90). Without division to save memory, the longest part has
+   !all the k files between two outputs
+   k = 0 ; i = 0
+   DO j = 1, nfiles
+      IF(fout(j)) THEN ; k = MAX(k,j-i) ; i = j ; END IF
+   END DO
+   mfields = needed(k)
+   IF(mfields > mmin) mfull = mfields/memfrac
+   divided = nparts(nf) > nparts(nfiles)
+   IF(divided) mextra = MAX(0d0,mfields-needed(nf))
+   withfab = nparts(nfiles) > 1
 
 !!! Step 3: first and last file of each part. A part ends at each output, and has at most nf files
    npart = nparts(nf)
@@ -300,7 +314,20 @@
    nf = MAXVAL(pfile(2,:)-pfile(1,:)) + 1
    CALL files_in_memory(nf,nv,nt2)
 
-!!! Step 4: allocate the memory. If it is shared, each process loads its part of the columns of nodes, otherwise all of them
+!!! Step 4: warning if this memory is not available, or if with that already used it is more than the limit of the job. In
+!!! this case Linux stops the program without any message of D-REX_M
+   CALL process_memory(top,now,shr)
+   CALL MPI_ALLREDUCE(now-shr,need(2),1,MPI_DOUBLE_PRECISION,MPI_SUM,commnode,errMPI)
+   need(1) = needed(nf) ; need(2) = need(1) + need(2)
+   IF(avail > 0d0 .AND. (need(1) > avail .OR. need(2) > limit) .AND. rnode == 0) THEN
+      write(*,'(a,f8.3,a,f8.3,a)') ' WARNING: D-REX_M needs about ',need(2)/1d9,' GB on this computer, but only ',avail/1d9, &
+                                   ' GB are available for the job.'
+      write(*,'(a)') '          The system can stop the run (signal 9, killed, out of memory): ask for more memory'
+      write(*,*)
+      flush(6)
+   END IF
+
+!!! Step 5: allocate the memory. If it is shared, each process loads its part of the columns of nodes, otherwise all of them
    shared = nnode > 1 .AND. ncopy(nf) == 1
    jn1 = 1 ; jn2 = nh
    IF(shared) THEN
@@ -408,14 +435,16 @@
 !!! limit. It is 0 if the memory is not known (e.g., macOS)                !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-   DOUBLE PRECISION FUNCTION ram_free()
+   DOUBLE PRECISION FUNCTION ram_free(limit)
+
+   DOUBLE PRECISION, INTENT(OUT) :: limit !Only the limit of the job (HUGE if there is none)
 
    CHARACTER (len=1000) :: line,path
    CHARACTER (len=30) :: root,fname
    DOUBLE PRECISION :: x
    INTEGER :: iu,ju,ios,i
 
-   ram_free = 0d0
+   ram_free = 0d0 ; limit = HUGE(limit)
 
    !Step 1: available memory, in kB
    OPEN(NEWUNIT=iu,FILE='/proc/meminfo',STATUS='old',ACTION='read',IOSTAT=ios)
@@ -452,7 +481,7 @@
          IF(ios == 0) THEN
             !The word max (no limit) is not a number: ios /= 0
             READ(ju,*,IOSTAT=ios) x
-            IF(ios == 0) ram_free = MIN(ram_free,x)
+            IF(ios == 0) limit = MIN(limit,x)
             CLOSE(ju)
          END IF
          IF(LEN_TRIM(path) == 0) EXIT
@@ -460,6 +489,7 @@
       END DO
    END DO
    CLOSE(iu)
+   ram_free = MIN(ram_free,limit)
 
    END FUNCTION ram_free
 

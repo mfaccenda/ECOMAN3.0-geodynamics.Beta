@@ -59,6 +59,13 @@
 !!!    memory, where the output needs the largest arrays                   !!!
 !!! 4) print_peak_memory (once): at the end of the run. If the peak of a   !!!
 !!!    process has increased after call 2, it was during the output        !!!
+!!!                                                                        !!!
+!!! SUGGESTED MEMORY FOR THE JOB: 1.2 times the peak, for each computer.   !!!
+!!! If the run can be divided in parts to save memory (see time_memory in  !!!
+!!! timeinterp.f90), it is also enough to avoid this division, which makes !!!
+!!! the run slower. Example: files of 1.5 GB, used without division if they!!!
+!!! need less than 1/4 of the memory, and peak of 1.6 GB: the job needs at !!!
+!!! least 2 GB (run divided in parts), but 7 GB are suggested              !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    MODULE peakmem
@@ -67,6 +74,16 @@
 
    DOUBLE PRECISION :: shmem = 0d0
    ! shared memory of this computer in use (bytes)
+
+   DOUBLE PRECISION, PARAMETER :: margin = 1.2d0
+   ! suggested memory / peak memory
+
+   DOUBLE PRECISION :: mfull = 0d0,mextra = 0d0,mfields = 0d0
+   ! available memory with which the run is not divided in parts to save memory (0: it is never divided) ; memory that this run
+   ! would have needed in addition without the division ; memory of the files (and fabrics) without the division (bytes)
+
+   LOGICAL :: divided = .FALSE.,withfab = .FALSE.
+   ! .TRUE. if this run has been divided to save memory ; .TRUE. if mfields includes the fabrics saved between two outputs
 
    DOUBLE PRECISION, PRIVATE :: mpeak = 0d0,mlib = 0d0
    ! peak memory of this computer, memory of the libraries (bytes)
@@ -180,8 +197,9 @@
 
    include 'mpif.h'
 
-   DOUBLE PRECISION :: x(2),mmax,top,now,shr
-   INTEGER :: rank,rnode,errMPI
+   DOUBLE PRECISION :: x(2),y(5),mmax,top,now,shr
+   INTEGER :: rank,rnode,n,nmin,errMPI
+   CHARACTER (len=60) :: str,parts
 
    CALL process_memory(top,now,shr)
    IF(shmem == 0d0) mlib = shr
@@ -199,6 +217,13 @@
    IF(rnode == 0) x = (/ mpeak,1d0 /)
    CALL MPI_ALLREDUCE(MPI_IN_PLACE,x,2,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,errMPI)
 
+   !Suggested memory: enough for the computer that needs the largest one
+   y = (/ margin*mpeak,margin*(mpeak+mextra),1.05d0*mfull,mfields,0d0 /)
+   IF(divided) y(5) = 1d0
+   CALL MPI_ALLREDUCE(MPI_IN_PLACE,y,5,MPI_DOUBLE_PRECISION,MPI_MAX,MPI_COMM_WORLD,errMPI)
+   nmin = CEILING(y(1)/1d9)
+   n = CEILING(MAXVAL(y(1:3))/1d9)
+
    IF(rank /= 0) RETURN
    IF(mmax <= 0d0) THEN
       write(*,'(a)') ' PEAK MEMORY OF THE RUN: not known on this system'
@@ -207,6 +232,26 @@
    ELSE
       write(*,'(a,f10.3,a,f10.3,a,i0,a)') ' PEAK MEMORY OF THE RUN = ',mmax/1d9,' GB for each computer (the largest value), ', &
                                           x(1)/1d9,' GB in total on ',NINT(x(2)),' computers'
+   END IF
+   write(*,*)
+   IF(mmax <= 0d0) RETURN
+
+   write(*,'(a,i0,a)') ' SUGGESTED MEMORY FOR THE JOB: ',n,' GB for each computer'
+   write(*,'(a,i0,a,i0,a)') '    Slurm: --mem=',n,'G     PBS: -l mem=',n*NINT(x(2)),'gb (total of all the computers)'
+   str = 'velocity files' ; parts = 'in parts'
+   IF(withfab) THEN
+      str = 'velocity files and the fabrics saved between two outputs' ; parts = 'in more parts'
+   END IF
+   IF(y(5) > 0d0) THEN
+      write(*,'(3a)') '    This run has been divided ',TRIM(parts), &
+                      ', and it is slower, because more than 1/4 of the available memory'
+      write(*,'(3a,f8.3,a)') '    is needed by the ',TRIM(str),' (',y(4)/1d9,' GB). The suggested memory avoids it'
+      write(*,'(a,i0,3a)') '    Minimum: ',nmin,' GB for each computer, with the run divided ',TRIM(parts),' as now'
+   ELSE IF(n > nmin) THEN
+      write(*,'(3a)') '    With less memory the run is divided ',TRIM(parts), &
+                      ', and it is slower, because more than 1/4 of the memory'
+      write(*,'(3a,f8.3,a)') '    is needed by the ',TRIM(str),' (',y(4)/1d9,' GB)'
+      write(*,'(a,i0,2a)') '    Minimum: ',nmin,' GB for each computer, with the run divided ',TRIM(parts)
    END IF
    write(*,*)
 
