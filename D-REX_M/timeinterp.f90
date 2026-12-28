@@ -104,6 +104,7 @@
    USE comvar
    USE fegrid
    USE peakmem
+   USE omp_lib
 
    IMPLICIT NONE
 
@@ -113,9 +114,9 @@
    DOUBLE PRECISION, PARAMETER :: maxchange = 20d0
    ! warning if the velocity changes more than this between two files (%)
 
-   DOUBLE PRECISION, PARAMETER :: maxmem = 1.5d0, minmem = 5d8, memfrac = 0.25d0
-   ! the parts of the run are as long as possible, but for each computer they need less than the largest of: minmem (bytes);
-   ! memfrac times the available memory; maxmem times the memory of the division that needs the minimum
+   DOUBLE PRECISION, PARAMETER :: maxmem = 1.5d0, minmem = 5d8
+   ! only if the available memory is not known (macOS): the parts of the run are as long as possible, but for each computer they
+   ! need less than the largest of minmem (bytes) and maxmem times the memory of the division that needs the minimum
 
 !!! Files (1 = Tinit, 2 = Tinit + Tstep, etc.)
 
@@ -250,6 +251,15 @@
 !!! mfab,mstate = memory (bytes) needed by the aggregates of this MPI      !!!
 !!!    process to save their fabrics between two parts, and their state at !!!
 !!!    the end of each part                                                !!!
+!!!                                                                        !!!
+!!! ESTIMATED MEMORY of a computer = rest + files (+ aggregates saved, if  !!!
+!!! the run is divided in parts)                                           !!!
+!!!    rest = memory already used by all its MPI processes (their          !!!
+!!!    aggregates have been allocated before), plus that needed later:     !!!
+!!!    work arrays of processes and threads, reading of the files, output  !!!
+!!! The run is not divided if margin (see peakmem.f90) times this estimate !!!
+!!! is less than the available memory. The files can then use at most      !!!
+!!!    available memory/margin - rest                                      !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    SUBROUTINE time_memory(mfab,mstate)
@@ -258,8 +268,13 @@
 
    include 'mpif.h'
 
+   DOUBLE PRECISION, PARAMETER :: mproc = 1d7, mthread = 2d6, mcryst = 400d0, mout = 350d0
+   ! memory needed later (bytes), measured in different models: for each MPI process, for each thread, for each crystal of the
+   ! aggregate computed by a thread, for each aggregate during the output
+
    INTEGER :: i,j,k,n,nf,errMPI,nv,nt2
-   DOUBLE PRECISION :: ma(2),free,mlim,mmin,avail,limit,need(2),top,now,shr
+   DOUBLE PRECISION :: ma(4),free,mlim,avail,limit,rest,top,now,shr
+   LOGICAL :: known
 
    CALL start_memory
 
@@ -269,31 +284,44 @@
    CALL MPI_COMM_RANK(commnode,rnode,errMPI)
    free = shm_free()
    CALL MPI_ALLREDUCE(MPI_IN_PLACE,free,1,MPI_DOUBLE_PRECISION,MPI_MIN,MPI_COMM_WORLD,errMPI)
-   CALL MPI_ALLREDUCE((/ mfab,mstate /),ma,2,MPI_DOUBLE_PRECISION,MPI_SUM,commnode,errMPI)
 
-!!! Step 2: maximum number of files of a part (nf): the largest one that does not need much more memory than the minimum. If
-!!! nf = nfiles and there is only one output, the run is not divided. All the MPI processes must use the same value
-   mlim = needed(1)
-   DO i = 2, nfiles ; mlim = MIN(mlim,needed(i)) ; END DO
-   mmin = MAX(maxmem*mlim,minmem)
+   !Own memory of this process: present, and needed later. The libraries (shr) and the reading of the files are added once
+   CALL process_memory(top,now,shr)
+   n = omp_get_max_threads()
+   ma(4) = mproc + n*(mthread + mcryst*size) + mout*marknum
+   CALL MPI_ALLREDUCE((/ mfab,mstate,now-shr,ma(4) /),ma,4,MPI_DOUBLE_PRECISION,MPI_SUM,commnode,errMPI)
+   CALL MPI_ALLREDUCE(MPI_IN_PLACE,shr,1,MPI_DOUBLE_PRECISION,MPI_MAX,commnode,errMPI)
+   rest = ma(3) + ma(4) + shr + 8d0*nr*nh
+
+   !Memory for the whole run: that still free and that already used, but not more than the limit of the job
    avail = ram_free(limit)
-   mlim = MAX(mmin,memfrac*avail)
-   DO nf = nfiles, 2, -1
+   known = avail > 0d0 .AND. ma(3) > 0d0
+   avail = MIN(avail+ma(3)+shr,limit)
+
+!!! Step 2: maximum number of files of a part (nf): the largest one for which there is enough memory, otherwise that needing the
+!!! minimum. If nf = nfiles and there is only one output, the run is not divided. All the MPI processes must use the same value
+   k = 1
+   DO i = 2, nfiles ; IF(needed(i) < needed(k)) k = i ; END DO
+   mlim = MAX(maxmem*needed(k),minmem)
+   IF(known) mlim = avail/margin - rest
+   DO nf = nfiles, k+1, -1
       IF(needed(nf) <= mlim) EXIT
    END DO
    CALL MPI_ALLREDUCE(MPI_IN_PLACE,nf,1,MPI_INTEGER,MPI_MIN,MPI_COMM_WORLD,errMPI)
 
-   !For the suggested memory at the end of the run (see peakmem.f90). Without division to save memory, the longest part has
-   !all the k files between two outputs
-   k = 0 ; i = 0
+   !For the suggested memory (see peakmem.f90). Without division to save memory, the longest part has all the n files between
+   !two outputs
+   n = 0 ; i = 0
    DO j = 1, nfiles
-      IF(fout(j)) THEN ; k = MAX(k,j-i) ; i = j ; END IF
+      IF(fout(j)) THEN ; n = MAX(n,j-i) ; i = j ; END IF
    END DO
-   mfields = needed(k)
-   IF(mfields > mmin) mfull = mfields/memfrac
+   IF(known) THEN
+      mfull = rest + needed(n)
+      mleast = MIN(mfull,rest+needed(k))
+   END IF
    divided = nparts(nf) > nparts(nfiles)
-   IF(divided) mextra = MAX(0d0,mfields-needed(nf))
-   withfab = nparts(nfiles) > 1
+   CALL files_in_memory(n,nfull,nt2)
+   ffull = ncopy(n)*mfiles(n)
 
 !!! Step 3: first and last file of each part. A part ends at each output, and has at most nf files
    npart = nparts(nf)
@@ -314,20 +342,7 @@
    nf = MAXVAL(pfile(2,:)-pfile(1,:)) + 1
    CALL files_in_memory(nf,nv,nt2)
 
-!!! Step 4: warning if this memory is not available, or if with that already used it is more than the limit of the job. In
-!!! this case Linux stops the program without any message of D-REX_M
-   CALL process_memory(top,now,shr)
-   CALL MPI_ALLREDUCE(now-shr,need(2),1,MPI_DOUBLE_PRECISION,MPI_SUM,commnode,errMPI)
-   need(1) = needed(nf) ; need(2) = need(1) + need(2)
-   IF(avail > 0d0 .AND. (need(1) > avail .OR. need(2) > limit) .AND. rnode == 0) THEN
-      write(*,'(a,f8.3,a,f8.3,a)') ' WARNING: D-REX_M needs about ',need(2)/1d9,' GB on this computer, but only ',avail/1d9, &
-                                   ' GB are available for the job.'
-      write(*,'(a)') '          The system can stop the run (signal 9, killed, out of memory): ask for more memory'
-      write(*,*)
-      flush(6)
-   END IF
-
-!!! Step 5: allocate the memory. If it is shared, each process loads its part of the columns of nodes, otherwise all of them
+!!! Step 4: allocate the memory. If it is shared, each process loads its part of the columns of nodes, otherwise all of them
    shared = nnode > 1 .AND. ncopy(nf) == 1
    jn1 = 1 ; jn2 = nh
    IF(shared) THEN
@@ -337,16 +352,32 @@
    CALL mem_alloc(vel,4,nv)
    IF(nt2 > 0) CALL mem_alloc(tpr,2,nt2)
 
+!!! Step 5: print the estimate, with a warning if the memory is not enough: in this case Linux stops the program without any
+!!! message of D-REX_M
+   npeak = nv ; fpeak = ncopy(nf)*mfiles(nf)
    IF(rank() == 0) THEN
-      write(*,'(a,i0,a,f9.3,a)',advance='no') ' Memory needed for the fields of ',nv,' files: ',mfiles(nf)/1d9,' GB for each '
-      IF(nnode > 1 .AND. .NOT. shared) write(*,'(a)') 'MPI process'
-      IF(nnode == 1 .OR. shared) write(*,'(a)') 'computer'
+      write(*,'(a)') ' ESTIMATED MEMORY FOR EACH COMPUTER'
+      write(*,'(a,f10.3,a,i0,a,i0,a)',advance='no') '    velocity files              : ',fpeak/1d9,' GB (',nv,' of ',nfiles, &
+                                                   ' files in memory'
+      IF(nnode > 1 .AND. .NOT. shared) write(*,'(a)',advance='no') ', one copy for each MPI process'
+      write(*,'(a)') ')'
+      IF(npart > 1) write(*,'(a,f10.3,a,i0,a)') '    aggregates saved            : ',(ma(1)+npart*ma(2))/1d9, &
+                                                ' GB at most (the run is divided in ',npart,' parts)'
+      IF(known) THEN
+         write(*,'(a,f10.3,a)') '    aggregates, processes, etc. : ',rest/1d9,' GB'
+         write(*,'(a,f10.3,a)') '    TOTAL                       : ',(rest+needed(nf))/1d9,' GB'
+         write(*,'(a,f10.3,a)') '    available memory            : ',avail/1d9,' GB'
+         IF(nfiles > 1) write(*,'(a,f10.3,a,f3.1,a)') '    maximum for the files       : ', &
+                MAX(0d0,avail/margin-rest-needed(nf)+fpeak)/1d9,' GB (available memory/',margin,' - memory for all the rest)'
+      END IF
       write(*,*)
-      IF(npart > 1) THEN
-         write(*,'(a,i0,a,f9.3,a)') ' The run is divided in ',npart,' parts. The aggregates saved between them need at most ', &
-                                    (ma(1)+npart*ma(2))/1d9,' GB for each computer'
+      CALL print_suggested(mfull)
+      IF(known .AND. rest+needed(nf) > avail) THEN
+         write(*,'(a)') ' WARNING: the available memory may not be enough. In this case the system stops the run (signal 9, killed,'
+         write(*,'(a)') '          out of memory): ask for more memory'
          write(*,*)
       END IF
+      flush(6)
    END IF
 
    CONTAINS
@@ -429,15 +460,15 @@
    END FUNCTION shm_free
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-!!! function RAM_FREE, memory (bytes) available on this computer. If a     !!!
-!!! queue system (PBS, Slurm) or a container limits the memory of the job  !!!
-!!! with the control groups of Linux, the result is not larger than this   !!!
-!!! limit. It is 0 if the memory is not known (e.g., macOS)                !!!
+!!! function RAM_FREE, memory (bytes) still available on this computer, 0  !!!
+!!! if it is not known (e.g., macOS)                                       !!!
+!!! limit = maximum memory of the job, if a queue system (PBS, Slurm) or a !!!
+!!!    container sets it with the control groups of Linux, otherwise HUGE  !!!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
    DOUBLE PRECISION FUNCTION ram_free(limit)
 
-   DOUBLE PRECISION, INTENT(OUT) :: limit !Only the limit of the job (HUGE if there is none)
+   DOUBLE PRECISION, INTENT(OUT) :: limit
 
    CHARACTER (len=1000) :: line,path
    CHARACTER (len=30) :: root,fname
@@ -489,7 +520,6 @@
       END DO
    END DO
    CLOSE(iu)
-   ram_free = MIN(ram_free,limit)
 
    END FUNCTION ram_free
 
