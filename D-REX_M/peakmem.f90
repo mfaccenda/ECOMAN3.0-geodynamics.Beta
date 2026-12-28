@@ -228,8 +228,8 @@
    ELSE IF(nodes == 1) THEN
       write(*,'(a,f10.3,a)') ' PEAK MEMORY OF THE RUN = ',mmax/1d9,' GB (sum of all the MPI processes)'
    ELSE
-      write(*,'(a,f10.3,a,f10.3,a,i0,a)') ' PEAK MEMORY OF THE RUN = ',mmax/1d9,' GB for each computer (the largest value), ', &
-                                          total/1d9,' GB in total on ',nodes,' computers'
+      write(*,'(a,f10.3,a,f10.3,a,i0,a)') ' PEAK MEMORY OF THE RUN = ',mmax/1d9,' GB for each node (the largest value), ', &
+                                          total/1d9,' GB in total on ',nodes,' nodes'
    END IF
    write(*,*)
    IF(mmax <= 0d0) RETURN
@@ -249,15 +249,15 @@
    n = CEILING(margin*mem/1d9)
    nmin = CEILING(margin*mleast/1d9)
 
-   write(*,'(a,i0,a)') ' SUGGESTED MEMORY FOR THE JOB: ',n,' GB for each computer'
-   write(*,'(a,i0,a,i0,a)') '    Slurm: --mem=',n,'G     PBS: -l mem=',n*nodes,'gb (total of all the computers)'
+   write(*,'(a,i0,a)') ' SUGGESTED MEMORY FOR THE JOB: ',n,' GB for each node'
+   write(*,'(a,i0,a,i0,a)') '    Slurm: --mem=',n,'G     PBS: -l mem=',n*nodes,'gb (total of all the nodes)'
    IF(divided) THEN
       write(*,'(a,i0,a,f8.3,a)') '    Now ',npeak,' files are in memory together (',fpeak/1d9, &
                                  ' GB), and the run is divided in parts to save memory.'
       write(*,'(a,i0,a,f8.3,a)') '    With the suggested memory they are ',nfull,' (',ffull/1d9,' GB), and the run is faster'
    END IF
    IF(mleast > 0d0 .AND. nmin < n) write(*,'(a,i0,a)') '    Minimum: ',nmin, &
-                                        ' GB for each computer, but the run is divided in more parts, and it is slower'
+                                        ' GB for each node, but the run is divided in more parts, and it is slower'
    write(*,*)
 
    END SUBROUTINE print_suggested

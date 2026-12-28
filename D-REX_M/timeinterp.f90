@@ -356,7 +356,7 @@
 !!! message of D-REX_M
    npeak = nv ; fpeak = ncopy(nf)*mfiles(nf)
    IF(rank() == 0) THEN
-      write(*,'(a)') ' ESTIMATED MEMORY FOR EACH COMPUTER'
+      write(*,'(a,i0,a)') ' ESTIMATED MEMORY FOR EACH NODE (MPI processes in the node: ',nnode,')'
       write(*,'(a,f10.3,a,i0,a,i0,a)',advance='no') '    velocity files              : ',fpeak/1d9,' GB (',nv,' of ',nfiles, &
                                                    ' files in memory'
       IF(nnode > 1 .AND. .NOT. shared) write(*,'(a)',advance='no') ', one copy for each MPI process'
@@ -365,7 +365,9 @@
                                                 ' GB at most (the run is divided in ',npart,' parts)'
       IF(known) THEN
          write(*,'(a,f10.3,a)') '    aggregates, processes, etc. : ',rest/1d9,' GB'
-         write(*,'(a,f10.3,a)') '    TOTAL                       : ',(rest+needed(nf))/1d9,' GB'
+         write(*,'(a,f10.3,a)') '    TOTAL                       : ',(rest+needed(nf))/1d9,' GB (estimated peak memory)'
+         IF(nnode > 1) write(*,'(a,f10.3,a)') '    TOTAL / MPI processes       : ',(rest+needed(nf))/nnode/1d9, &
+                                              ' GB for each MPI process'
          write(*,'(a,f10.3,a)') '    available memory            : ',avail/1d9,' GB'
          IF(nfiles > 1) write(*,'(a,f10.3,a,f3.1,a)') '    maximum for the files       : ', &
                 MAX(0d0,avail/margin-rest-needed(nf)+fpeak)/1d9,' GB (available memory/',margin,' - memory for all the rest)'
