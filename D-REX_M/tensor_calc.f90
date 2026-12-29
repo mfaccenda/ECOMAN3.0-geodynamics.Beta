@@ -57,6 +57,7 @@
    ! fabric of aggregate m. For D-Rex call strain_end before, so that the crystals are in the external frame
 
    INTEGER :: i,j,m
+   LOGICAL :: undef
    DOUBLE PRECISION :: mtk,mpgpa
    DOUBLE PRECISION, DIMENSION(6,6) :: C0,Cav,CMP,CMP0,Sav1,CMP6,Voigt,Reuss,C1,CMP1
    REAL(wk), DIMENSION(size) :: f1
@@ -73,7 +74,9 @@
    CALL S0_2_C0(1,m,mtk,mpgpa,C0,CMP0)
 
    !Phases without fabric: ringwoodite for D-REX, all but olivine for ODFTEX
-   IF((texmod > 0 .AND. rocktype(m) /= 1) .OR. (texmod == 0 .AND. rocktype(m) == 3)) THEN
+   !Below the upper mantle, also the aggregates that have not been deformed
+   undef = texmod == 0 .AND. rocktype(m) /= 1 .AND. ag%fab%new(1)
+   IF((texmod > 0 .AND. rocktype(m) /= 1) .OR. (texmod == 0 .AND. rocktype(m) == 3) .OR. (undef .AND. ptmod > 0)) THEN
 
       IF(ptmod > 0) THEN
          !Find isotropic tensor of rock from TD database               
@@ -176,6 +179,9 @@
       Sav1 = Voigt  
 
    END IF
+
+   !Undeformed aggregate: the initial orientations are not perfectly isotropic, remove the small anisotropic part
+   IF(undef) CALL isotensor(m,mtk,mpgpa,0,Sav1)
 
    !!! Correct isotropic component of aggregate elastic tensor with that from thermodynamic database
    IF(ptmod > 0) CALL isocorrection(m,mtk,mpgpa,Sav1)
@@ -608,6 +614,7 @@
    !Lambda
    Lnew = Mnew - 2.0*Gnew
 
+   Sav1 = 0d0
    Sav1(1,1) = Mnew   
    Sav1(2,2) = Sav1(1,1)
    Sav1(3,3) = Sav1(1,1)
